@@ -84,8 +84,10 @@ Not tested here, but documented for users: deleting a user also deletes the team
 - **An adopted membership is saved.** The managed reconciler saves a late-initialized external name
   only when the management policies include `LateInitialize`, so `Observe` of a `TeamUser` patches
   the external name itself. `TestAdoptionIsSaved` guards it under `[Observe, Delete]`.
-- **Credentials never cross the network in clear.** The credentials `url` must be `https`, except a
-  cluster-local Service host. `TestPlainHTTPOnlyInsideTheCluster` guards it.
+- **Credentials leave the cluster only over TLS.** The credentials `url` must be `https`, except a
+  host that looks like a cluster-local Service. That exception sends the admin password and token in
+  clear over the cluster network, so use `https` where that network is not trusted. The check reads
+  the host name only. `TestPlainHTTPOnlyInsideTheCluster` guards it.
 - **A team's access code is never stored.** Anyone holding it can join the team, and `status` is
   readable by everyone who can read the resource. The team `TestObserve` guards it.
 - **Only real drift updates.** `Observe` compares only fields the spec sets, so `Observe`-only

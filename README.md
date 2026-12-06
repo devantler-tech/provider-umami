@@ -49,9 +49,14 @@ instance URL and that login in a `Secret` as one JSON value:
 ```
 
 The `url` must use `https`, because the provider sends the admin password and its session token
-there. Plain `http` is accepted only for a Service inside the cluster: a host with no dots (`umami`),
-or one that ends in `.svc` or `.svc.cluster.local` (`umami.analytics.svc.cluster.local`). An IP address
-needs `https`.
+there. Plain `http` is accepted only for a host that looks like a Service inside the cluster: one with
+no dots (`umami`), or one that ends in `.svc` or `.svc.cluster.local`
+(`umami.analytics.svc.cluster.local`). An IP address needs `https`.
+
+This is a check of the name only. The provider does not check that the name resolves to a Service, so
+a single-label name such as `localhost`, or one a DNS search domain resolves outside the cluster, is
+accepted too. Over `http` the password and session token cross the cluster network in clear: use
+`https` unless you trust that network, and prefer the full `.svc.cluster.local` name.
 
 Then point a provider config at it. Start from
 [`examples/providerconfig/`](examples/providerconfig/).

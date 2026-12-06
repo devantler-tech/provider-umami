@@ -128,9 +128,12 @@ func (e *external) Observe(ctx context.Context, cr *v1alpha1.TeamUser) (managed.
 	// external name is saved here, before the status is set because the
 	// write refreshes the object: the reconciler saves a late
 	// initialization only when the management policies include
-	// LateInitialize, and would otherwise never record the adoption.
+	// LateInitialize, and would otherwise never record the adoption. The
+	// patch carries the resource version read with the spec, so a
+	// concurrent spec change makes it fail instead of saving a stale name;
+	// the next reconcile reads the new spec.
 	if meta.GetExternalName(cr) == "" {
-		patch := client.MergeFrom(cr.DeepCopy())
+		patch := client.MergeFromWithOptions(cr.DeepCopy(), client.MergeFromWithOptimisticLock{})
 		meta.SetExternalName(cr, ExternalName(teamID, userID))
 		if err := e.kube.Patch(ctx, cr, patch); err != nil {
 			return managed.ExternalObservation{}, errors.Wrap(err, errAdopt)

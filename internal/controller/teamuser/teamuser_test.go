@@ -263,3 +263,33 @@ func TestAdoptionIsSaved(t *testing.T) {
 		t.Errorf("status.atProvider = %+v, want it set after the save", cr.Status.AtProvider)
 	}
 }
+
+// A spec changed after Observe read the object must not be saved with the
+// external name derived from the old spec: the adoption patch carries the
+// resource version it read, so it conflicts and the next reconcile re-reads.
+func TestAdoptionConflictsWithAConcurrentChange(t *testing.T) {
+	cr := teamUser("")
+	kube, s, e := newExternalWithKube(t, cr)
+	seed(s, "team-view-only")
+
+	// Someone else updates the stored object after cr was read.
+	stored := &v1alpha1.TeamUser{}
+	if err := kube.Get(context.Background(), client.ObjectKeyFromObject(cr), stored); err != nil {
+		t.Fatal(err)
+	}
+	meta.AddAnnotations(stored, map[string]string{"example.com/touched": "true"})
+	if err := kube.Update(context.Background(), stored); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := e.Observe(context.Background(), cr); err == nil {
+		t.Fatal("Observe saved an external name over a newer object, want a conflict")
+	}
+	saved := &v1alpha1.TeamUser{}
+	if err := kube.Get(context.Background(), client.ObjectKeyFromObject(cr), saved); err != nil {
+		t.Fatal(err)
+	}
+	if got := meta.GetExternalName(saved); got != "" {
+		t.Errorf("saved external name = %q, want none until the next reconcile", got)
+	}
+}
