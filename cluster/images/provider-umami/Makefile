@@ -11,9 +11,15 @@ include ../../../build/makelib/imagelight.mk
 # ====================================================================================
 # Targets
 
+# The build context is this make's own temporary directory: the sub-make reuses
+# it instead of creating another, and img.done removes it whether or not the
+# build succeeds. The loaded image stays in Docker for xpkg packaging.
 img.build:
 	@$(INFO) docker build $(IMAGE)
-	@$(MAKE) BUILD_ARGS="--load" img.build.shared
+	@$(MAKE) BUILD_ARGS="--load" IMAGE_TEMP_DIR="$(IMAGE_TEMP_DIR)" img.build.shared; \
+		status=$$?; \
+		$(MAKE) IMAGE_TEMP_DIR="$(IMAGE_TEMP_DIR)" img.done; \
+		[ $$status -eq 0 ] || $(FAIL)
 	@$(OK) docker build $(IMAGE)
 
 img.publish:
