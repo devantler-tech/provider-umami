@@ -1,0 +1,11 @@
+---
+# Deleting this resource deletes the team AND every website it owns, with
+# their analytics data. Leave Delete out of managementPolicies to keep them.
+apiVersion: umami.m.crossplane.io/v1alpha1
+kind: Team
+metadata:
+  name: example
+  namespace: default
+spec:
+  forProvider:
+    name: Example

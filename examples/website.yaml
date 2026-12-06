@@ -1,0 +1,19 @@
+---
+# The external-name annotation is the website id in the tracking snippet.
+# Set it to adopt an existing website, or to create a website with that id;
+# leave it out and the provider picks a random id and records it here before
+# creating the website. Deleting this resource deletes the website and its
+# analytics data.
+apiVersion: umami.m.crossplane.io/v1alpha1
+kind: Website
+metadata:
+  name: example
+  namespace: default
+  annotations:
+    crossplane.io/external-name: 00000000-0000-4000-8000-000000000000
+spec:
+  forProvider:
+    name: Example
+    domain: example.com
+    teamIdRef:
+      name: example

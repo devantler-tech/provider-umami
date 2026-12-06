@@ -1,0 +1,25 @@
+---
+# The initial password of the login. The provider reads it only when it creates
+# the user and never resets it afterwards. Replace the placeholder.
+apiVersion: v1
+kind: Secret
+metadata:
+  name: example-user-password
+  namespace: default
+type: Opaque
+stringData:
+  password: REPLACE_WITH_INITIAL_PASSWORD
+---
+# Deleting this resource deletes the login in Umami.
+apiVersion: umami.m.crossplane.io/v1alpha1
+kind: User
+metadata:
+  name: example
+  namespace: default
+spec:
+  forProvider:
+    username: example-customer
+    role: view-only
+    passwordSecretRef:
+      name: example-user-password
+      key: password
