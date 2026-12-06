@@ -59,9 +59,14 @@ Verified against `umami-software/umami` **v3.5.1** (`src/app/api/**/route.ts`, `
 collides. Quirks the code relies on, each covered by a test against `umamitest`: a missing website,
 user or membership is HTTP 200 with the body `null`; Umami answers a malformed id with HTTP 500, so the
 client refuses non-UUID ids before sending; every new `shareId` adds a share link, so the provider
-clears the old ones before setting a new one; creating a website saves it before its share link and
-answers HTTP 500 when that slug is taken, so `Create` never sends a `shareId` and `Update` sets it;
-`team-owner` cannot be assigned; usernames are stored lowercase; deleting a team deletes its websites.
+clears the old ones before setting a new one; a website reports only its newest share link, so
+`Observe` lists them all (`GET /api/websites/:id/shares`) when the spec sets one; creating a website
+saves it before its share link and answers HTTP 500 when that slug is taken, so `Create` never sends
+a `shareId` and `Update` sets it;
+`team-owner` cannot be assigned; usernames are stored lowercased the way JavaScript does it (full
+Unicode, so `umami.NormalizeUsername` uses `x/text/cases`, not `strings.ToLower`); deleting a team
+deletes its websites. Only a resource route's 404 or `null` means "not found": a 404 from the login
+route and an empty body are errors.
 Not tested here, but documented for users: deleting a user also deletes the teams and websites it owns.
 
 ## Behaviour that must not regress
@@ -76,6 +81,11 @@ Not tested here, but documented for users: deleting a user also deletes the team
   guards both.
 - **A team owner is never managed.** `Observe` of a `TeamUser` whose membership is `team-owner`
   returns an error, so it is never adopted, changed or removed. `TestOwnerIsNeverManaged` guards it.
+- **An adopted membership is saved.** The managed reconciler saves a late-initialized external name
+  only when the management policies include `LateInitialize`, so `Observe` of a `TeamUser` patches
+  the external name itself. `TestAdoptionIsSaved` guards it under `[Observe, Delete]`.
+- **Credentials never cross the network in clear.** The credentials `url` must be `https`, except a
+  cluster-local Service host. `TestPlainHTTPOnlyInsideTheCluster` guards it.
 - **A team's access code is never stored.** Anyone holding it can join the team, and `status` is
   readable by everyone who can read the resource. The team `TestObserve` guards it.
 - **Only real drift updates.** `Observe` compares only fields the spec sets, so `Observe`-only

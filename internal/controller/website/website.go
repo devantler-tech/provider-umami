@@ -30,6 +30,7 @@ const (
 	errCreate     = "cannot create Umami website"
 	errTransfer   = "cannot transfer Umami website to its team"
 	errClearShare = "cannot remove the share links of the Umami website"
+	errShares     = "cannot list the share links of the Umami website"
 	errUpdate     = "cannot update Umami website"
 	errDelete     = "cannot delete Umami website"
 )
@@ -88,10 +89,35 @@ func (e *external) Observe(ctx context.Context, cr *v1alpha1.Website) (managed.E
 	}
 	cr.SetConditions(xpv2.Available())
 
+	c := diff(cr.Spec.ForProvider, cr.Status.AtProvider)
+	if c.none() {
+		if c, err = e.strayShares(ctx, id, cr.Spec.ForProvider.ShareID, c); err != nil {
+			return managed.ExternalObservation{}, err
+		}
+	}
 	return managed.ExternalObservation{
 		ResourceExists:   true,
-		ResourceUpToDate: diff(cr.Spec.ForProvider, cr.Status.AtProvider).none(),
+		ResourceUpToDate: c.none(),
 	}, nil
+}
+
+// strayShares adds the removal of stray share links to c. Umami reports only
+// a website's newest share link, so when the spec sets a share link and the
+// reported one already matches, every link is listed: any other link would
+// still work publicly.
+func (e *external) strayShares(ctx context.Context, id string, want *string, c changes) (changes, error) {
+	if want == nil || *want == "" || c.clearShares || c.shareID != nil {
+		return c, nil
+	}
+	slugs, err := e.client.ListWebsiteShares(ctx, id)
+	if err != nil {
+		return c, errors.Wrap(err, errShares)
+	}
+	if len(slugs) == 1 && slugs[0] == *want {
+		return c, nil
+	}
+	c.clearShares, c.shareID = true, want
+	return c, nil
 }
 
 // changes are what Update must do to make the website match the spec.
@@ -166,7 +192,10 @@ func (e *external) Create(ctx context.Context, cr *v1alpha1.Website) (managed.Ex
 // status.atProvider earlier in the same reconcile.
 func (e *external) Update(ctx context.Context, cr *v1alpha1.Website) (managed.ExternalUpdate, error) {
 	id := meta.GetExternalName(cr)
-	c := diff(cr.Spec.ForProvider, cr.Status.AtProvider)
+	c, err := e.strayShares(ctx, id, cr.Spec.ForProvider.ShareID, diff(cr.Spec.ForProvider, cr.Status.AtProvider))
+	if err != nil {
+		return managed.ExternalUpdate{}, err
+	}
 
 	if c.transfer {
 		if err := e.client.TransferWebsite(ctx, id, *cr.Spec.ForProvider.TeamID); err != nil {

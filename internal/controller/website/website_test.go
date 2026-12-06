@@ -128,6 +128,18 @@ func TestObserve(t *testing.T) {
 			shares: []string{"old-share"},
 			want:   managed.ExternalObservation{ResourceExists: true, ResourceUpToDate: true},
 		},
+		// Umami reports only the newest share link, so an older one is found
+		// only by listing them all.
+		"StrayOlderShare": {
+			cr:     website(websiteID, func(p *v1alpha1.WebsiteParameters) { p.ShareID = ptr.To("current") }),
+			shares: []string{"legacy", "current"},
+			want:   managed.ExternalObservation{ResourceExists: true},
+		},
+		"StrayOlderShareLeftAloneWhenUnset": {
+			cr:     website(websiteID),
+			shares: []string{"legacy", "current"},
+			want:   managed.ExternalObservation{ResourceExists: true, ResourceUpToDate: true},
+		},
 		"ObserveOnlyWithoutSpec": {
 			cr:   website(websiteID, func(p *v1alpha1.WebsiteParameters) { *p = v1alpha1.WebsiteParameters{} }),
 			want: managed.ExternalObservation{ResourceExists: true, ResourceUpToDate: true},
@@ -316,6 +328,22 @@ func TestUpdateReplacesShare(t *testing.T) {
 	reconcile(t, e, cr)
 	// The old share links are removed rather than left working.
 	if diff := cmp.Diff([]string{"third"}, s.Websites[websiteID].Shares); diff != "" {
+		t.Errorf("shares (-want +got):\n%s", diff)
+	}
+}
+
+// TestUpdateRemovesStrayShares proves that an adopted website whose newest
+// share link matches the spec loses its older links, which Umami does not
+// report on the website itself.
+func TestUpdateRemovesStrayShares(t *testing.T) {
+	s, e := newExternal(t)
+	seed(s, "legacy", "current")
+	cr := website(websiteID, func(p *v1alpha1.WebsiteParameters) { p.ShareID = ptr.To("current") })
+
+	if obs := reconcile(t, e, cr); obs.ResourceUpToDate {
+		t.Fatalf("Observe = %+v, want the older share link reported as drift", obs)
+	}
+	if diff := cmp.Diff([]string{"current"}, s.Websites[websiteID].Shares); diff != "" {
 		t.Errorf("shares (-want +got):\n%s", diff)
 	}
 }

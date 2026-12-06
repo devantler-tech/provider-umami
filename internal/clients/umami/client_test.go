@@ -7,6 +7,8 @@ package umami
 import (
 	"context"
 	"errors"
+	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -49,11 +51,23 @@ func TestParseCredentials(t *testing.T) {
 		},
 		"RelativeURL": {
 			in:      `{"url":"umami.example.com","username":"admin","password":"placeholder"}`,
-			wantErr: "absolute http or https URL",
+			wantErr: "absolute https URL",
 		},
 		"WrongScheme": {
 			in:      `{"url":"ftp://umami.example.com","username":"admin","password":"placeholder"}`,
-			wantErr: "absolute http or https URL",
+			wantErr: "absolute https URL",
+		},
+		"PlainHTTPOutsideTheCluster": {
+			in:      `{"url":"http://umami.example.com","username":"admin","password":"placeholder"}`,
+			wantErr: "must use https",
+		},
+		"PlainHTTPToAnIPAddress": {
+			in:      `{"url":"http://10.96.0.10:3000","username":"admin","password":"placeholder"}`,
+			wantErr: "must use https",
+		},
+		"PlainHTTPToAService": {
+			in:   `{"url":"http://umami.analytics.svc.cluster.local:3000","username":"admin","password":"placeholder"}`,
+			want: Credentials{URL: "http://umami.analytics.svc.cluster.local:3000", Username: "admin", Password: "placeholder"},
 		},
 		"EmptyPassword": {
 			in:      `{"url":"https://umami.example.com","username":"admin","password":""}`,
@@ -82,6 +96,56 @@ func TestParseCredentials(t *testing.T) {
 	}
 }
 
+// TestPlainHTTPOnlyInsideTheCluster proves that the client sends the
+// password and token unencrypted only to a Service inside the cluster, also
+// when Credentials are built directly rather than parsed.
+func TestPlainHTTPOnlyInsideTheCluster(t *testing.T) {
+	cases := map[string]bool{
+		"https://umami.example.com":                     true,
+		"https://10.96.0.10":                            true,
+		"http://umami:3000":                             true,
+		"http://umami.analytics.svc":                    true,
+		"http://umami.analytics.svc.cluster.local:3000": true,
+		"http://UMAMI.Analytics.SVC.cluster.local.":     true,
+		"http://umami.example.com":                      false,
+		"http://umami.analytics":                        false,
+		"http://umami.analytics.svc.example.com":        false,
+		"http://127.0.0.1:3000":                         false,
+		"http://10.96.0.10":                             false,
+		"http://[::1]:3000":                             false,
+	}
+	for raw, allowed := range cases {
+		t.Run(raw, func(t *testing.T) {
+			_, err := New(Credentials{URL: raw, Username: "a", Password: "b"})
+			if allowed && err != nil {
+				t.Errorf("New(%s): %v, want it accepted", raw, err)
+			}
+			if !allowed && (err == nil || !strings.Contains(err.Error(), "must use https")) {
+				t.Errorf("New(%s) error = %v, want https required", raw, err)
+			}
+		})
+	}
+}
+
+// TestHTTPS proves the client works against an https Umami.
+func TestHTTPS(t *testing.T) {
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == loginPath {
+			_, _ = w.Write([]byte(adminLogin))
+			return
+		}
+		_, _ = w.Write([]byte("null"))
+	}))
+	t.Cleanup(srv.Close)
+	c, err := New(Credentials{URL: srv.URL, Username: "a", Password: "b"}, WithTokenCache(NewTokenCache()), WithHTTPClient(srv.Client()))
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	if _, err := c.GetWebsite(context.Background(), "00000000-0000-4000-8000-000000000001"); !IsNotFound(err) {
+		t.Errorf("GetWebsite over https: error = %v, want not found", err)
+	}
+}
+
 func TestNewDefaultTimeout(t *testing.T) {
 	c, err := New(Credentials{URL: "https://umami.example.com", Username: "a", Password: "b"})
 	if err != nil {
@@ -95,40 +159,52 @@ func TestNewDefaultTimeout(t *testing.T) {
 // adminLogin is a login response for an admin.
 const adminLogin = `{"token":"raw-token","user":{"isAdmin":true}}`
 
+const (
+	loginPath    = "/api/auth/login"
+	roleViewOnly = "view-only"
+	userPassword = "initial-placeholder"
+)
+
+// hangTransport answers every request at once with an admin login, except
+// requests for one path, which it holds until the request is cancelled. It
+// never touches the network, so no request can miss the client's deadline
+// before it starts.
+type hangTransport struct {
+	path    string
+	reached *atomic.Bool
+}
+
+func (h hangTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	if r.URL.Path != h.path {
+		return &http.Response{StatusCode: http.StatusOK, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(adminLogin)), Request: r}, nil
+	}
+	h.reached.Store(true)
+	<-r.Context().Done()
+	return nil, r.Context().Err()
+}
+
 func TestTimeout(t *testing.T) {
 	const teamID = "00000000-0000-4000-8000-000000000999"
-	// The server hangs on one path and answers every other one at once.
 	for name, hang := range map[string]string{
-		"Login":    "/api/auth/login",
+		"Login":    loginPath,
 		"Resource": "/api/teams/" + teamID,
 	} {
 		t.Run(name, func(t *testing.T) {
-			release := make(chan struct{})
 			var reached atomic.Bool
-			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if r.URL.Path != hang {
-					_, _ = w.Write([]byte(adminLogin))
-					return
-				}
-				reached.Store(true)
-				select {
-				case <-release:
-				case <-r.Context().Done():
-				}
-			}))
-			t.Cleanup(srv.Close)
-			t.Cleanup(func() { close(release) })
-
-			c, err := New(Credentials{URL: srv.URL, Username: "a", Password: "b"},
-				WithTokenCache(NewTokenCache()), WithHTTPClient(&http.Client{Timeout: 50 * time.Millisecond}))
+			h := &http.Client{Timeout: 50 * time.Millisecond, Transport: hangTransport{path: hang, reached: &reached}}
+			c, err := New(Credentials{URL: "https://umami.example.com", Username: "a", Password: "b"}, WithTokenCache(NewTokenCache()), WithHTTPClient(h))
 			if err != nil {
 				t.Fatalf("New: %v", err)
+			}
+			if hang != loginPath {
+				// Log in first, so the only request under test is the hanging one.
+				c.tokens.set(c.tokenKey, "raw-token")
 			}
 			start := time.Now()
 			_, err = c.GetTeam(context.Background(), teamID)
 			var netErr net.Error
 			if !errors.As(err, &netErr) || !netErr.Timeout() {
-				t.Fatalf("GetTeam against a server hanging on %s: error = %v, want a timeout", hang, err)
+				t.Fatalf("GetTeam with %s hanging: error = %v, want a timeout", hang, err)
 			}
 			if !reached.Load() {
 				t.Fatalf("the client never requested %s", hang)
@@ -149,14 +225,14 @@ func TestResponseSizeLimit(t *testing.T) {
 	}
 	var size atomic.Int64
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/api/auth/login" {
+		if r.URL.Path == loginPath {
 			_, _ = w.Write([]byte(adminLogin))
 			return
 		}
 		_, _ = w.Write(website(int(size.Load())))
 	}))
 	t.Cleanup(srv.Close)
-	c, _ := New(Credentials{URL: srv.URL, Username: "a", Password: "b"}, WithTokenCache(NewTokenCache()))
+	c, _ := New(Credentials{URL: umamitest.LocalURL(srv.URL), Username: "a", Password: "b"}, WithTokenCache(NewTokenCache()))
 	ctx := context.Background()
 
 	size.Store(maxResponseBytes)
@@ -181,7 +257,7 @@ func TestRedirectsAreRefused(t *testing.T) {
 	t.Cleanup(elsewhere.Close)
 
 	for name, redirect := range map[string]string{
-		"Login":    "/api/auth/login",
+		"Login":    loginPath,
 		"Resource": "/api/websites/00000000-0000-4000-8000-000000000001",
 	} {
 		for client, opts := range map[string][]Option{
@@ -198,7 +274,7 @@ func TestRedirectsAreRefused(t *testing.T) {
 					_, _ = w.Write([]byte(adminLogin))
 				}))
 				t.Cleanup(srv.Close)
-				c, _ := New(Credentials{URL: srv.URL, Username: "a", Password: password}, append(opts, WithTokenCache(NewTokenCache()))...)
+				c, _ := New(Credentials{URL: umamitest.LocalURL(srv.URL), Username: "a", Password: password}, append(opts, WithTokenCache(NewTokenCache()))...)
 
 				_, err := c.GetWebsite(context.Background(), "00000000-0000-4000-8000-000000000001")
 				if !errors.Is(err, errRedirect) {
@@ -215,10 +291,109 @@ func TestRedirectsAreRefused(t *testing.T) {
 	}
 }
 
+// TestRedirectWithoutLocationIsRefused proves that a redirect Go's client
+// does not follow, because it has no Location, is refused too rather than
+// read as an empty body.
+func TestRedirectWithoutLocationIsRefused(t *testing.T) {
+	for name, path := range map[string]string{
+		"Login":    loginPath,
+		"Resource": "/api/websites/00000000-0000-4000-8000-000000000001",
+	} {
+		t.Run(name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == path {
+					w.WriteHeader(http.StatusFound)
+					return
+				}
+				_, _ = w.Write([]byte(adminLogin))
+			}))
+			t.Cleanup(srv.Close)
+			c, _ := New(Credentials{URL: umamitest.LocalURL(srv.URL), Username: "a", Password: "b"}, WithTokenCache(NewTokenCache()))
+
+			_, err := c.GetWebsite(context.Background(), "00000000-0000-4000-8000-000000000001")
+			if !errors.Is(err, errRedirect) || IsNotFound(err) {
+				t.Errorf("error = %v, want the redirect refused and not read as not found", err)
+			}
+		})
+	}
+}
+
+// TestLoginNotFoundIsNotMissingObject proves that a 404 from the login route,
+// such as a proxy answering for a wrong URL, never reads as a missing managed
+// object: on deletion that would release the resource without deleting it.
+func TestLoginNotFoundIsNotMissingObject(t *testing.T) {
+	const websiteID = "00000000-0000-4000-8000-000000000001"
+	for name, tokenExpired := range map[string]bool{
+		"FirstLogin":         false,
+		"LoginAfterRejected": true,
+	} {
+		t.Run(name, func(t *testing.T) {
+			var logins atomic.Int32
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == loginPath {
+					if tokenExpired && logins.Add(1) == 1 {
+						_, _ = w.Write([]byte(adminLogin))
+						return
+					}
+					w.WriteHeader(http.StatusNotFound)
+					_, _ = w.Write([]byte(`{"error":{"message":"Not found","status":404}}`))
+					return
+				}
+				// The token is always refused, so the client logs in again.
+				w.WriteHeader(http.StatusUnauthorized)
+			}))
+			t.Cleanup(srv.Close)
+			c, _ := New(Credentials{URL: umamitest.LocalURL(srv.URL), Username: "a", Password: "b"}, WithTokenCache(NewTokenCache()))
+
+			_, err := c.GetWebsite(context.Background(), websiteID)
+			if err == nil || IsNotFound(err) || !strings.Contains(err.Error(), "cannot log in") {
+				t.Errorf("error = %v, want a login error that is not \"not found\"", err)
+			}
+		})
+	}
+}
+
+// TestEmptyBodyIsNotMissingObject proves that only Umami's JSON null means a
+// missing object: an empty 200 from something in between is an error.
+func TestEmptyBodyIsNotMissingObject(t *testing.T) {
+	for name, body := range map[string]string{"Empty": "", "Whitespace": " \n"} {
+		t.Run(name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == loginPath {
+					_, _ = w.Write([]byte(adminLogin))
+					return
+				}
+				_, _ = w.Write([]byte(body))
+			}))
+			t.Cleanup(srv.Close)
+			c, _ := New(Credentials{URL: umamitest.LocalURL(srv.URL), Username: "a", Password: "b"}, WithTokenCache(NewTokenCache()))
+
+			_, err := c.GetWebsite(context.Background(), "00000000-0000-4000-8000-000000000001")
+			if err == nil || IsNotFound(err) {
+				t.Errorf("error = %v, want an error that is not \"not found\"", err)
+			}
+		})
+	}
+}
+
+func TestNormalizeUsername(t *testing.T) {
+	// The wanted values are JavaScript's "...".toLowerCase(), which Umami uses.
+	for in, want := range map[string]string{
+		"Customer": "customer",
+		"İ":        "i̇",
+		"ΟΣ":       "ος",
+		"ΣΑ":       "σα",
+	} {
+		if got := NormalizeUsername(in); got != want {
+			t.Errorf("NormalizeUsername(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
 func TestLoginNotAdmin(t *testing.T) {
 	s := umamitest.New(t)
 	const viewerID = "00000000-0000-4000-8000-0000000000ee"
-	s.Users[viewerID] = &umamitest.User{ID: viewerID, Username: "viewer", Password: "viewer-placeholder", Role: "view-only"}
+	s.Users[viewerID] = &umamitest.User{ID: viewerID, Username: "viewer", Password: "viewer-placeholder", Role: roleViewOnly}
 	c, _ := New(Credentials{URL: s.URL, Username: "viewer", Password: "viewer-placeholder"}, WithTokenCache(NewTokenCache()))
 
 	_, err := c.GetTeam(context.Background(), umamitest.AdminID)
@@ -239,7 +414,7 @@ func TestValidationErrorDetails(t *testing.T) {
 	team, _ := c.CreateTeam(ctx, "Example")
 
 	const password = "seven77"
-	_, err := c.CreateUser(ctx, CreateUserInput{Username: "customer", Password: password, Role: "view-only"})
+	_, err := c.CreateUser(ctx, CreateUserInput{Username: "customer", Password: password, Role: roleViewOnly})
 	if err == nil || !strings.Contains(err.Error(), "password: Too small: expected string to have >=8 characters") {
 		t.Errorf("CreateUser with a short password: error = %v, want the password rule", err)
 	}
@@ -442,7 +617,7 @@ func TestRawResponses(t *testing.T) {
 	t.Cleanup(srv.Close)
 
 	// A base URL with a path prefix, as behind a reverse proxy.
-	c, _ := New(Credentials{URL: srv.URL + "/umami/", Username: "a", Password: "b"}, WithTokenCache(NewTokenCache()))
+	c, _ := New(Credentials{URL: umamitest.LocalURL(srv.URL) + "/umami/", Username: "a", Password: "b"}, WithTokenCache(NewTokenCache()))
 	ctx := context.Background()
 
 	if _, err := c.GetWebsite(ctx, "00000000-0000-4000-8000-000000000001"); !IsNotFound(err) {
@@ -491,6 +666,13 @@ func TestWebsiteRequests(t *testing.T) {
 	if got := s.Websites[id].Shares; len(got) != 1 || got[0] != one {
 		t.Errorf("shares = %v, want [%s]", got, one)
 	}
+	two := "share-two"
+	if err := c.UpdateWebsite(ctx, id, UpdateWebsiteInput{ShareID: &two}); err != nil {
+		t.Fatalf("UpdateWebsite(second share): %v", err)
+	}
+	if got, err := c.ListWebsiteShares(ctx, id); err != nil || !cmp.Equal(got, []string{two, one}) {
+		t.Errorf("ListWebsiteShares = %v, %v, want [%s %s], newest first", got, err, two, one)
+	}
 
 	if err := c.UpdateWebsite(ctx, id, UpdateWebsiteInput{ClearShares: true}); err != nil {
 		t.Fatalf("UpdateWebsite(clear shares): %v", err)
@@ -498,7 +680,7 @@ func TestWebsiteRequests(t *testing.T) {
 	if got := s.Websites[id].Shares; len(got) != 0 {
 		t.Errorf("shares after clearing = %v, want none", got)
 	}
-	share := "share-two"
+	share := "share-three"
 	if err := c.UpdateWebsite(ctx, id, UpdateWebsiteInput{ClearShares: true, ShareID: &share}); err == nil {
 		t.Error("UpdateWebsite with ClearShares and ShareID succeeded, want an error")
 	}
@@ -520,7 +702,7 @@ func TestUsers(t *testing.T) {
 	ctx := context.Background()
 	id := "00000000-0000-4000-8000-00000000beef"
 
-	u, err := c.CreateUser(ctx, CreateUserInput{ID: id, Username: "Customer", Password: "initial-placeholder", Role: "view-only"})
+	u, err := c.CreateUser(ctx, CreateUserInput{ID: id, Username: "Customer", Password: userPassword, Role: roleViewOnly})
 	if err != nil {
 		t.Fatalf("CreateUser: %v", err)
 	}
@@ -535,6 +717,14 @@ func TestUsers(t *testing.T) {
 	found, err := c.FindUserByUsername(ctx, "Customer")
 	if err != nil || found.ID != id {
 		t.Errorf("FindUserByUsername = %+v, %v, want id %s", found, err, id)
+	}
+	// Umami lowercases with JavaScript's full Unicode mapping.
+	greek, err := c.CreateUser(ctx, CreateUserInput{Username: "ΟΔΥΣΣΕΥΣ", Password: userPassword, Role: roleViewOnly})
+	if err != nil || greek.Username != "οδυσσευς" {
+		t.Fatalf("CreateUser(ΟΔΥΣΣΕΥΣ) = %+v, %v, want username οδυσσευς", greek, err)
+	}
+	if found, err := c.FindUserByUsername(ctx, "ΟΔΥΣΣΕΥΣ"); err != nil || found.ID != greek.ID {
+		t.Errorf("FindUserByUsername(ΟΔΥΣΣΕΥΣ) = %+v, %v, want id %s", found, err, greek.ID)
 	}
 	// "admin" contains "min", but only an exact username matches.
 	if _, err := c.FindUserByUsername(ctx, "min"); !IsNotFound(err) {
@@ -553,7 +743,7 @@ func TestUsers(t *testing.T) {
 	if diff := cmp.Diff(map[string]any{"role": "user"}, update[0].Body); diff != "" {
 		t.Errorf("update body (-want +got):\n%s", diff)
 	}
-	if s.Users[id].Password != "initial-placeholder" {
+	if s.Users[id].Password != userPassword {
 		t.Error("UpdateUser changed the password")
 	}
 
@@ -570,7 +760,7 @@ func TestTeamUsers(t *testing.T) {
 	c := newTestClient(t, s)
 	ctx := context.Background()
 	team, _ := c.CreateTeam(ctx, "Example")
-	user, _ := c.CreateUser(ctx, CreateUserInput{Username: "member", Password: "initial-placeholder", Role: "user"})
+	user, _ := c.CreateUser(ctx, CreateUserInput{Username: "member", Password: userPassword, Role: "user"})
 
 	m, err := c.AddTeamUser(ctx, team.ID, user.ID, "team-view-only")
 	if err != nil {
@@ -589,8 +779,32 @@ func TestTeamUsers(t *testing.T) {
 	if err := c.RemoveTeamUser(ctx, team.ID, user.ID); err != nil {
 		t.Fatalf("RemoveTeamUser: %v", err)
 	}
+	if _, err := c.GetTeamUser(ctx, team.ID, user.ID); !IsNotFound(err) {
+		t.Fatalf("GetTeamUser after RemoveTeamUser: error = %v, want not found", err)
+	}
 	// Umami answers removing a missing membership with HTTP 400.
 	if err := c.RemoveTeamUser(ctx, team.ID, user.ID); err != nil {
 		t.Errorf("RemoveTeamUser of a removed membership: %v, want success", err)
+	}
+}
+
+// TestFindUserByUsernameReadsEveryPage proves the lookup follows Umami's
+// pages: the exact username sorts after a full first page of other matches.
+func TestFindUserByUsernameReadsEveryPage(t *testing.T) {
+	s := umamitest.New(t)
+	c := newTestClient(t, s)
+	for i := range 100 {
+		id := fmt.Sprintf("00000000-0000-4000-8000-0000000a%04d", i)
+		s.Users[id] = &umamitest.User{ID: id, Username: fmt.Sprintf("customer-%03d", i), Password: userPassword, Role: roleViewOnly}
+	}
+	const id = "00000000-0000-4000-8000-0000000fffff"
+	s.Users[id] = &umamitest.User{ID: id, Username: "customer", Password: userPassword, Role: roleViewOnly}
+
+	found, err := c.FindUserByUsername(context.Background(), "customer")
+	if err != nil || found.ID != id {
+		t.Fatalf("FindUserByUsername(customer) = %+v, %v, want id %s from page 2", found, err, id)
+	}
+	if got := len(s.RequestsMatching(http.MethodGet, "/api/admin/users")); got != 2 {
+		t.Errorf("user list requests = %d, want 2 pages", got)
 	}
 }

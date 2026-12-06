@@ -24,7 +24,8 @@ GOTOOLCHAIN ?= go$(shell awk '$$1 == "go" { v = $$2; if (v ~ /^[0-9]+\.[0-9]+$$/
 export GOTOOLCHAIN
 
 NPROCS ?= 1
-GO_TEST_PARALLEL := $(shell echo $$(( $(NPROCS) / 2 )))
+# At least 1: go test refuses -p 0, which half of one CPU would give.
+GO_TEST_PARALLEL := $(shell n=$$(( $(NPROCS) / 2 )); [ $$n -ge 1 ] || n=1; echo $$n)
 GO_STATIC_PACKAGES = $(GO_PROJECT)/cmd/provider
 GO_LDFLAGS += -X $(GO_PROJECT)/internal/version.Version=$(VERSION)
 GO_SUBDIRS += cmd internal apis
@@ -59,6 +60,12 @@ XPKG_REG_ORGS ?= ghcr.io/devantler-tech
 XPKG_REG_ORGS_NO_PROMOTE ?= ghcr.io/devantler-tech
 XPKGS = $(PROJECT_NAME)
 -include build/makelib/xpkg.mk
+
+# Without the build submodule none of the includes above define a target, so
+# the first rule below would become the default goal. Set it up instead.
+ifeq ($(wildcard build/makelib/common.mk),)
+.DEFAULT_GOAL := fallthrough
+endif
 
 # NOTE(hasheddan): we force image building to happen prior to xpkg build so that
 # we ensure image is present in daemon.
@@ -112,8 +119,11 @@ dev-clean: $(KIND) $(KUBECTL)
 	@$(KIND) delete cluster --name=$(PROJECT_NAME)-dev
 
 # Build the package, install Crossplane on a kind cluster, install the package
-# and wait until the provider is healthy and running.
-local-deploy: build controlplane.up local.xpkg.deploy.provider.$(PROJECT_NAME)
+# and wait until the provider is healthy and running. The package is installed
+# by a sub-make so that make -j cannot start it before the package is built and
+# Crossplane runs.
+local-deploy: build controlplane.up
+	@$(MAKE) local.xpkg.deploy.provider.$(PROJECT_NAME)
 	@$(INFO) running locally built provider
 	@$(KUBECTL) wait provider.pkg $(PROJECT_NAME) --for condition=Healthy --timeout 5m
 	@$(KUBECTL) -n crossplane-system wait --for=condition=Available deployment --all --timeout=5m

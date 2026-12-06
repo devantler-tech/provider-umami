@@ -8,7 +8,6 @@ package user
 import (
 	"context"
 	"errors"
-	"strings"
 
 	"github.com/crossplane/crossplane-runtime/v2/pkg/controller"
 	xperrors "github.com/crossplane/crossplane-runtime/v2/pkg/errors"
@@ -100,10 +99,10 @@ func (e *external) Observe(ctx context.Context, cr *v1alpha1.User) (managed.Exte
 }
 
 // diff returns the changes Update must make, comparing only the fields the
-// spec sets. Umami stores usernames in lowercase.
+// spec sets. Umami stores usernames lowercased the way JavaScript does it.
 func diff(p v1alpha1.UserParameters, u *umami.User) umami.UpdateUserInput {
 	var in umami.UpdateUserInput
-	if username := strings.ToLower(p.Username); username != "" && username != u.Username {
+	if username := umami.NormalizeUsername(p.Username); username != "" && username != u.Username {
 		in.Username = &username
 	}
 	if p.Role != "" && p.Role != u.Role {
@@ -167,7 +166,7 @@ func (e *external) Create(ctx context.Context, cr *v1alpha1.User) (managed.Exter
 func (e *external) Update(ctx context.Context, cr *v1alpha1.User) (managed.ExternalUpdate, error) {
 	in := umami.UpdateUserInput{}
 	if cr.Spec.ForProvider.Username != "" {
-		username := strings.ToLower(cr.Spec.ForProvider.Username)
+		username := umami.NormalizeUsername(cr.Spec.ForProvider.Username)
 		in.Username = &username
 	}
 	if cr.Spec.ForProvider.Role != "" {

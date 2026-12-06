@@ -12,6 +12,9 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+
+	"golang.org/x/text/cases"
+	"golang.org/x/text/language"
 )
 
 // ErrUserExists reports that a user with the requested username already
@@ -37,6 +40,14 @@ type Website struct {
 	UserID    *string `json:"userId"`
 	CreatedAt string  `json:"createdAt"`
 	DeletedAt *string `json:"deletedAt"`
+}
+
+// NormalizeUsername returns a username the way Umami stores it. Umami
+// lowercases usernames with JavaScript's toLowerCase, the full Unicode
+// mapping, where strings.ToLower differs: "İ" becomes "i̇" and a word-final
+// "Σ" becomes "ς".
+func NormalizeUsername(username string) string {
+	return cases.Lower(language.Und).String(username)
 }
 
 // A User is an Umami login.
@@ -193,6 +204,40 @@ func (c *Client) UpdateWebsite(ctx context.Context, id string, in UpdateWebsiteI
 	return err
 }
 
+type sharePage struct {
+	Data []struct {
+		Slug string `json:"slug"`
+	} `json:"data"`
+	Count int `json:"count"`
+}
+
+// ListWebsiteShares returns the slug of every share link of a website
+// (GET /api/websites/:websiteId/shares). GetWebsite reports only the newest.
+func (c *Client) ListWebsiteShares(ctx context.Context, id string) ([]string, error) {
+	if err := requireIDs(id); err != nil {
+		return nil, err
+	}
+	const pageSize = 100
+	var slugs []string
+	for page := 1; ; page++ {
+		q := url.Values{"page": {strconv.Itoa(page)}, "pageSize": {strconv.Itoa(pageSize)}}
+		data, err := c.do(ctx, http.MethodGet, c.endpoint(q, "websites", id, "shares"), nil)
+		if err != nil {
+			return nil, err
+		}
+		p := &sharePage{}
+		if err := decode(data, p); err != nil {
+			return nil, err
+		}
+		for _, s := range p.Data {
+			slugs = append(slugs, s.Slug)
+		}
+		if len(p.Data) < pageSize || page*pageSize >= p.Count {
+			return slugs, nil
+		}
+	}
+}
+
 // TransferWebsite moves a website to a team
 // (POST /api/websites/:websiteId/transfer).
 func (c *Client) TransferWebsite(ctx context.Context, id, teamID string) error {
@@ -237,7 +282,7 @@ type userPage struct {
 // FindUserByUsername returns the user with the supplied username. Umami 3.x
 // has no GET /api/users; admins list users at GET /api/admin/users.
 func (c *Client) FindUserByUsername(ctx context.Context, username string) (*User, error) {
-	want := strings.ToLower(username)
+	want := NormalizeUsername(username)
 	const pageSize = 100
 	for page := 1; ; page++ {
 		q := url.Values{"search": {want}, "page": {strconv.Itoa(page)}, "pageSize": {strconv.Itoa(pageSize)}}

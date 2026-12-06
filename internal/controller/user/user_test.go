@@ -298,3 +298,22 @@ func TestDelete(t *testing.T) {
 		t.Error("user still exists after Delete")
 	}
 }
+
+// TestUnicodeUsernameHasNoDrift proves that a username Umami lowercases the
+// way JavaScript does (a final sigma, a dotted capital I) is up to date right
+// after Create, rather than reported as drift on every poll.
+func TestUnicodeUsernameHasNoDrift(t *testing.T) {
+	for _, username := range []string{"ΟΔΥΣΣΕΥΣ", "İSTANBUL"} {
+		t.Run(username, func(t *testing.T) {
+			_, _, e := newExternal(t, secret(namespace, map[string]string{testSecretKey: password}))
+			cr := user("", func(p *v1alpha1.UserParameters) { p.Username = username })
+			if _, err := e.Create(context.Background(), cr); err != nil {
+				t.Fatalf("Create: %v", err)
+			}
+			obs, err := e.Observe(context.Background(), cr)
+			if err != nil || !obs.ResourceExists || !obs.ResourceUpToDate {
+				t.Errorf("Observe after Create = %+v, %v, want up to date (stored %q)", obs, err, cr.Status.AtProvider.Username)
+			}
+		})
+	}
+}

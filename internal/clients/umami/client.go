@@ -16,6 +16,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"net"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -41,9 +42,9 @@ const maxErrorDetailBytes = 500
 // ErrNotFound reports that the requested Umami object does not exist.
 var ErrNotFound = errors.New("not found in Umami")
 
-// errRedirect refuses every redirect. Following one would resend the login
-// body, password included, to wherever Umami or a proxy points, and would
-// turn the redirect's empty body into "not found".
+// errRedirect refuses every redirect, with or without a Location. Following
+// one would resend the login body, password included, to wherever Umami or a
+// proxy points, and would turn the redirect's empty body into "not found".
 var errRedirect = errors.New("umami answered with a redirect, which the provider never follows; set the credentials url to the address Umami serves directly")
 
 func refuseRedirect(*http.Request, []*http.Request) error {
@@ -104,14 +105,38 @@ func ParseCredentials(data []byte) (Credentials, error) {
 	if err := dec.Decode(&c); err != nil {
 		return Credentials{}, fmt.Errorf("credentials must be a JSON object with the keys url, username and password: %w", err)
 	}
-	u, err := url.Parse(c.URL)
-	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
-		return Credentials{}, errors.New("credentials url must be an absolute http or https URL")
+	if _, err := parseURL(c.URL); err != nil {
+		return Credentials{}, err
 	}
 	if c.Username == "" || c.Password == "" {
 		return Credentials{}, errors.New("credentials username and password must not be empty")
 	}
 	return c, nil
+}
+
+// parseURL accepts an https URL, and a plain http one only for a host inside
+// the cluster: a Service name, which is a single label or ends in .svc or
+// .svc.cluster.local. Anywhere else the password and the login token would
+// cross networks unencrypted.
+func parseURL(raw string) (*url.URL, error) {
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") {
+		return nil, errors.New("credentials url must be an absolute https URL, or http for a Service inside the cluster")
+	}
+	if u.Scheme == "http" && !clusterLocal(u.Hostname()) {
+		return nil, fmt.Errorf("credentials url must use https: plain http is allowed only for a Service inside the cluster (a single-label host, or one ending in .svc or .svc.cluster.local), and %q is not one", u.Hostname())
+	}
+	return u, nil
+}
+
+// clusterLocal reports whether host is the name of a Service inside the
+// cluster. An IP address never is: it can name any host.
+func clusterLocal(host string) bool {
+	host = strings.TrimSuffix(strings.ToLower(host), ".")
+	if host == "" || net.ParseIP(host) != nil {
+		return false
+	}
+	return !strings.Contains(host, ".") || strings.HasSuffix(host, ".svc") || strings.HasSuffix(host, ".svc.cluster.local")
 }
 
 // A TokenCache keeps one login token per set of credentials, so that the
@@ -176,9 +201,9 @@ func WithTokenCache(t *TokenCache) Option {
 // New returns a Client for the supplied credentials. It does not contact
 // Umami; the first request logs in.
 func New(creds Credentials, opts ...Option) (*Client, error) {
-	base, err := url.Parse(creds.URL)
+	base, err := parseURL(creds.URL)
 	if err != nil {
-		return nil, fmt.Errorf("cannot parse the Umami URL: %w", err)
+		return nil, err
 	}
 	sum := sha256.Sum256([]byte(creds.URL + "\x00" + creds.Username + "\x00" + creds.Password))
 	c := &Client{
@@ -230,8 +255,10 @@ func (c *Client) login(ctx context.Context) (string, error) {
 	if status == http.StatusUnauthorized {
 		return "", errors.New("cannot log in to Umami: the username or password in the provider credentials was rejected")
 	}
+	// The status is reported, never wrapped: a 404 here means the URL does
+	// not reach Umami's login, not that a managed object is missing.
 	if status >= http.StatusBadRequest {
-		return "", fmt.Errorf("cannot log in to Umami: %w", apiError(status, data))
+		return "", errors.New("cannot log in to Umami: " + apiError(status, data).Error())
 	}
 	var r loginResponse
 	if err := json.Unmarshal(data, &r); err != nil {
@@ -282,6 +309,10 @@ func (c *Client) send(ctx context.Context, method, target string, body []byte, t
 		return 0, nil, err
 	}
 	defer resp.Body.Close() //nolint:errcheck // Nothing useful to do with a close error after a full read.
+	// A redirect without a Location reaches here instead of CheckRedirect.
+	if resp.StatusCode >= http.StatusMultipleChoices && resp.StatusCode < http.StatusBadRequest {
+		return 0, nil, errRedirect
+	}
 	data, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBytes+1))
 	if err != nil {
 		return 0, nil, fmt.Errorf("cannot read the response: %w", err)
@@ -329,10 +360,14 @@ func (c *Client) do(ctx context.Context, method, target string, in any) ([]byte,
 
 // decode decodes a successful response. Umami answers a lookup of a missing
 // website, user or membership with HTTP 200 and the body null, which decode
-// reports as ErrNotFound.
+// reports as ErrNotFound. Umami never answers with an empty body, so one is
+// an error rather than proof that the object is gone.
 func decode(data []byte, out any) error {
 	trimmed := bytes.TrimSpace(data)
-	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+	if len(trimmed) == 0 {
+		return errors.New("umami answered with an empty body where it always sends JSON; check that the credentials url points at Umami itself")
+	}
+	if bytes.Equal(trimmed, []byte("null")) {
 		return ErrNotFound
 	}
 	if err := json.Unmarshal(trimmed, out); err != nil {

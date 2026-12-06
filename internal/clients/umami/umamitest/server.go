@@ -18,10 +18,14 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"testing"
+
+	"golang.org/x/text/cases"
+	"golang.org/x/text/language"
 )
 
 // Login credentials the fake accepts. AdminID is the id of that admin user.
@@ -96,8 +100,15 @@ type Server struct {
 	seq    int
 }
 
-// New starts a fake Umami holding only the admin user. It is closed when the
-// test ends.
+// LocalURL returns the URL of a test server with the host localhost. The
+// client accepts plain http only for a host inside the cluster, such as a
+// single-label name, and refuses it for an IP address like 127.0.0.1.
+func LocalURL(serverURL string) string {
+	return strings.Replace(serverURL, "://127.0.0.1:", "://localhost:", 1)
+}
+
+// New starts a fake Umami holding only the admin user, at a localhost URL.
+// It is closed when the test ends.
 func New(t testing.TB) *Server {
 	t.Helper()
 	s := &Server{
@@ -108,6 +119,7 @@ func New(t testing.TB) *Server {
 		tokens:   map[string]bool{},
 	}
 	s.Server = httptest.NewServer(s.routes())
+	s.URL = LocalURL(s.URL)
 	t.Cleanup(s.Close)
 	return s
 }
@@ -190,6 +202,7 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("POST /api/websites", s.auth(s.createWebsite))
 	mux.HandleFunc("POST /api/websites/{websiteId}", s.auth(s.updateWebsite))
 	mux.HandleFunc("POST /api/websites/{websiteId}/transfer", s.auth(s.transferWebsite))
+	mux.HandleFunc("GET /api/websites/{websiteId}/shares", s.auth(s.listShares))
 	mux.HandleFunc("DELETE /api/websites/{websiteId}", s.auth(s.deleteWebsite))
 	mux.HandleFunc("GET /api/users/{userId}", s.auth(s.getUser))
 	mux.HandleFunc("POST /api/users", s.auth(s.createUser))
@@ -510,6 +523,38 @@ func (s *Server) updateWebsite(w http.ResponseWriter, r *http.Request, body map[
 	writeJSON(w, http.StatusOK, websiteJSON(site))
 }
 
+// paging reads the page and pageSize query parameters, which default to 1
+// and 20 (DEFAULT_PAGE_SIZE) as in Umami.
+func paging(r *http.Request) (page, size int) {
+	page, size = 1, 20
+	if p, err := strconv.Atoi(r.URL.Query().Get("page")); err == nil && p > 0 {
+		page = p
+	}
+	if n, err := strconv.Atoi(r.URL.Query().Get("pageSize")); err == nil && n > 0 {
+		size = n
+	}
+	return page, size
+}
+
+// pageOf returns the requested page of items.
+func pageOf[T any](items []T, page, size int) []T {
+	start := min((page-1)*size, len(items))
+	return items[start:min(start+size, len(items))]
+}
+
+// listShares mirrors GET /api/websites/:websiteId/shares: a page of the
+// website's share links, newest first.
+func (s *Server) listShares(w http.ResponseWriter, r *http.Request, _ map[string]any) {
+	data := []map[string]any{}
+	if site, ok := s.Websites[r.PathValue("websiteId")]; ok {
+		for _, slug := range slices.Backward(site.Shares) {
+			data = append(data, map[string]any{"entityId": site.ID, "shareType": 1, "slug": slug})
+		}
+	}
+	page, size := paging(r)
+	writeJSON(w, http.StatusOK, map[string]any{"data": pageOf(data, page, size), "count": len(data), "page": page, "pageSize": size})
+}
+
 func (s *Server) transferWebsite(w http.ResponseWriter, r *http.Request, body map[string]any) {
 	site, ok := s.Websites[r.PathValue("websiteId")]
 	if !ok {
@@ -597,7 +642,7 @@ func (s *Server) createUser(w http.ResponseWriter, _ *http.Request, body map[str
 		id = s.NewID()
 	}
 	role, _ := body["role"].(string)
-	u := &User{ID: id, Username: strings.ToLower(username), Password: password, Role: role}
+	u := &User{ID: id, Username: lower(username), Password: password, Role: role}
 	s.Users[id] = u
 	if s.failAfterSave(w) {
 		return
@@ -618,7 +663,7 @@ func (s *Server) updateUser(w http.ResponseWriter, r *http.Request, body map[str
 		u.Role = role
 	}
 	if username, ok := body["username"].(string); ok && username != "" {
-		u.Username = strings.ToLower(username)
+		u.Username = lower(username)
 	}
 	writeJSON(w, http.StatusOK, userJSON(u))
 }
@@ -642,15 +687,30 @@ func (s *Server) deleteUser(w http.ResponseWriter, r *http.Request, _ map[string
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 
+// lower lowercases a username as Umami does, with JavaScript's
+// toLowerCase: the full Unicode mapping.
+func lower(username string) string {
+	return cases.Lower(language.Und).String(username)
+}
+
+// listUsers mirrors GET /api/admin/users: a page of the users whose username
+// contains the search, in a fixed order, with the count of all matches.
 func (s *Server) listUsers(w http.ResponseWriter, r *http.Request, _ map[string]any) {
 	search := r.URL.Query().Get("search")
-	data := []map[string]any{}
+	var matches []*User
 	for _, u := range s.Users {
 		if strings.Contains(u.Username, search) {
-			data = append(data, userJSON(u))
+			matches = append(matches, u)
 		}
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"data": data, "count": len(data), "page": 1, "pageSize": 100})
+	slices.SortFunc(matches, func(a, b *User) int { return strings.Compare(a.ID, b.ID) })
+	page, size := paging(r)
+	paged := pageOf(matches, page, size)
+	data := make([]map[string]any, 0, len(paged))
+	for _, u := range paged {
+		data = append(data, userJSON(u))
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"data": data, "count": len(matches), "page": page, "pageSize": size})
 }
 
 type bodyKey struct{}

@@ -27,8 +27,9 @@ const (
 	errBadExternalName = "external name %q is not of the form <teamId>/<userId>"
 	errImmutable       = "the membership is %s, but the spec names team %q and user %q; teamId and userId cannot change, so create a new TeamUser instead"
 	errNoIdentity      = "cannot identify the membership: set spec.forProvider.teamId and userId (or their references), or the external name <teamId>/<userId>"
-	errOwner           = "user %s is the team-owner of Umami team %s; the provider never adopts, changes or removes a team owner, so it leaves this membership alone. Point the TeamUser at another user, or delete it with spec.deletionPolicy: Orphan"
+	errOwner           = "user %s is the team-owner of Umami team %s; the provider never adopts, changes or removes a team owner, so it leaves this membership alone. Point the TeamUser at another user, or set spec.managementPolicies to [Observe] and then delete the TeamUser"
 	errGet             = "cannot get Umami team membership"
+	errAdopt           = "cannot record the adopted membership in the external-name annotation"
 	errCreate          = "cannot add the user to the Umami team"
 	errUpdate          = "cannot update the user's Umami team role"
 	errDelete          = "cannot remove the user from the Umami team"
@@ -60,13 +61,15 @@ func SetupGated(mgr ctrl.Manager, o controller.Options) error {
 	})
 }
 
-// NewExternal returns the external client of TeamUsers.
-func NewExternal(c *umami.Client, _ client.Client) managed.TypedExternalClient[*v1alpha1.TeamUser] {
-	return &external{client: c}
+// NewExternal returns the external client of TeamUsers. kube records the
+// external name of an adopted membership.
+func NewExternal(c *umami.Client, kube client.Client) managed.TypedExternalClient[*v1alpha1.TeamUser] {
+	return &external{client: c, kube: kube}
 }
 
 type external struct {
 	client *umami.Client
+	kube   client.Client
 }
 
 // ExternalName returns the external name of a membership.
@@ -121,6 +124,19 @@ func (e *external) Observe(ctx context.Context, cr *v1alpha1.TeamUser) (managed.
 		return managed.ExternalObservation{}, errors.Errorf(errOwner, userID, teamID)
 	}
 
+	// An existing membership found through the spec is adopted. Its
+	// external name is saved here, before the status is set because the
+	// write refreshes the object: the reconciler saves a late
+	// initialization only when the management policies include
+	// LateInitialize, and would otherwise never record the adoption.
+	if meta.GetExternalName(cr) == "" {
+		patch := client.MergeFrom(cr.DeepCopy())
+		meta.SetExternalName(cr, ExternalName(teamID, userID))
+		if err := e.kube.Patch(ctx, cr, patch); err != nil {
+			return managed.ExternalObservation{}, errors.Wrap(err, errAdopt)
+		}
+	}
+
 	cr.Status.AtProvider = v1alpha1.TeamUserObservation{
 		ID:        m.ID,
 		TeamID:    m.TeamID,
@@ -130,18 +146,9 @@ func (e *external) Observe(ctx context.Context, cr *v1alpha1.TeamUser) (managed.
 	}
 	cr.SetConditions(xpv2.Available())
 
-	// An existing membership found through the spec is adopted: record its
-	// external name, which the reconciler persists as a late initialization.
-	adopted := false
-	if meta.GetExternalName(cr) == "" {
-		meta.SetExternalName(cr, ExternalName(teamID, userID))
-		adopted = true
-	}
-
 	return managed.ExternalObservation{
-		ResourceExists:          true,
-		ResourceUpToDate:        cr.Spec.ForProvider.Role == "" || cr.Spec.ForProvider.Role == m.Role,
-		ResourceLateInitialized: adopted,
+		ResourceExists:   true,
+		ResourceUpToDate: cr.Spec.ForProvider.Role == "" || cr.Spec.ForProvider.Role == m.Role,
 	}, nil
 }
 

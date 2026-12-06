@@ -24,6 +24,21 @@ The provider is ready when the second command shows `INSTALLED` and `HEALTHY` as
 it only adds resource types to the cluster; nothing reaches Umami until you configure credentials and
 create a resource.
 
+Crossplane turns on a provider's resource types only when a `ManagedResourceActivationPolicy`
+activates them. The default policy that Crossplane installs activates every type. If your Crossplane
+installation disables or replaces that default, the Umami `ManagedResourceDefinition`s stay inactive
+and their kinds cannot be created. Apply a policy that activates them:
+
+```yaml
+apiVersion: apiextensions.crossplane.io/v1alpha1
+kind: ManagedResourceActivationPolicy
+metadata:
+  name: provider-umami
+spec:
+  activate:
+    - "*.umami.m.crossplane.io"
+```
+
 ## Configure
 
 The provider signs in to Umami as an **admin login without two-factor authentication**. Put the
@@ -32,6 +47,11 @@ instance URL and that login in a `Secret` as one JSON value:
 ```json
 {"url": "https://umami.example.com", "username": "admin", "password": "..."}
 ```
+
+The `url` must use `https`, because the provider sends the admin password and its session token
+there. Plain `http` is accepted only for a Service inside the cluster: a host with no dots (`umami`),
+or one that ends in `.svc` or `.svc.cluster.local` (`umami.analytics.svc.cluster.local`). An IP address
+needs `https`.
 
 Then point a provider config at it. Start from
 [`examples/providerconfig/`](examples/providerconfig/).
@@ -74,14 +94,16 @@ Things to know:
   provider creates the website with exactly that id, so the snippet keeps working. Without the
   annotation, a `Website` or `User` gets a random id that the provider records there before it
   creates the object. A `TeamUser`'s external name is `<teamId>/<userId>`, and an existing membership is adopted on its own,
-  except a team's owner, which the provider never adopts, changes or removes.
+  except a team's owner, which the provider never adopts, changes or removes. A `TeamUser` that points
+  at a team's owner stays in error; to delete it, first set its `spec.managementPolicies` to `[Observe]`.
 - **A `Team` gets its id from Umami.** Umami does not accept an id when it creates a team, so if the
   create request fails after Umami saved the team (a timeout, for example), the retry creates a
   second team. Delete the extra team in Umami if that happens.
 - **Passwords are set once.** A `User`'s password is read from `passwordSecretRef` only when the
   provider creates the login. It never resets the password afterwards, so the person can change it.
 - **Share links.** A `Website`'s `shareId` is left alone when unset. Set it to a slug to make that the
-  website's share link (other links are removed), or to `""` to remove sharing.
+  website's only share link (other links are removed, including older ones Umami no longer shows on the
+  website), or to `""` to remove sharing.
 - **Moving a website.** Changing a `Website`'s team transfers it to that team.
 
 ## Deleting

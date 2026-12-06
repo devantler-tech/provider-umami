@@ -12,9 +12,13 @@ import (
 
 	"github.com/crossplane/crossplane-runtime/v2/pkg/meta"
 	"github.com/crossplane/crossplane-runtime/v2/pkg/reconciler/managed"
+	xpv2 "github.com/crossplane/crossplane/apis/v2/core/v2"
 	"github.com/google/go-cmp/cmp"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/utils/ptr"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
 	"github.com/devantler-tech/provider-umami/apis/v1alpha1"
 	"github.com/devantler-tech/provider-umami/internal/clients/umami"
@@ -29,8 +33,21 @@ const (
 
 var externalName = teamID + "/" + userID
 
-func newExternal(t *testing.T) (*umamitest.Server, managed.TypedExternalClient[*v1alpha1.TeamUser]) {
+// newExternal starts a fake Umami and returns an external client whose
+// Kubernetes client holds objs.
+func newExternal(t *testing.T, objs ...client.Object) (*umamitest.Server, managed.TypedExternalClient[*v1alpha1.TeamUser]) {
 	t.Helper()
+	_, s, e := newExternalWithKube(t, objs...)
+	return s, e
+}
+
+func newExternalWithKube(t *testing.T, objs ...client.Object) (client.Client, *umamitest.Server, managed.TypedExternalClient[*v1alpha1.TeamUser]) {
+	t.Helper()
+	scheme := runtime.NewScheme()
+	if err := v1alpha1.SchemeBuilder.AddToScheme(scheme); err != nil {
+		t.Fatal(err)
+	}
+	kube := fake.NewClientBuilder().WithScheme(scheme).WithObjects(objs...).Build()
 	s := umamitest.New(t)
 	s.Teams[teamID] = &umamitest.Team{ID: teamID, Name: "Example"}
 	s.Users[userID] = &umamitest.User{ID: userID, Username: "customer", Password: "initial-placeholder", Role: "view-only"}
@@ -38,7 +55,7 @@ func newExternal(t *testing.T) (*umamitest.Server, managed.TypedExternalClient[*
 	if err != nil {
 		t.Fatalf("umami.New: %v", err)
 	}
-	return s, NewExternal(c, nil)
+	return kube, s, NewExternal(c, kube)
 }
 
 func seed(s *umamitest.Server, role string) {
@@ -86,7 +103,7 @@ func TestObserve(t *testing.T) {
 		"AdoptsExistingMembership": {
 			cr:           teamUser(""),
 			member:       true,
-			want:         managed.ExternalObservation{ResourceExists: true, ResourceUpToDate: true, ResourceLateInitialized: true},
+			want:         managed.ExternalObservation{ResourceExists: true, ResourceUpToDate: true},
 			wantExternal: externalName,
 		},
 		"UpToDate": {
@@ -110,7 +127,7 @@ func TestObserve(t *testing.T) {
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
-			s, e := newExternal(t)
+			s, e := newExternal(t, tc.cr)
 			if tc.member {
 				seed(s, "team-view-only")
 			}
@@ -198,13 +215,18 @@ func TestOwnerIsNeverManaged(t *testing.T) {
 	}
 	for name, cr := range cases {
 		t.Run(name, func(t *testing.T) {
-			s, e := newExternal(t)
+			s, e := newExternal(t, cr)
 			seed(s, "team-owner")
 			before := meta.GetExternalName(cr)
 
 			obs, err := e.Observe(context.Background(), cr)
 			if err == nil || !strings.Contains(err.Error(), "team-owner") {
 				t.Fatalf("Observe of a team owner = %+v, %v, want an error naming team-owner", obs, err)
+			}
+			// Namespaced managed resources have no deletionPolicy, so the way
+			// out must name the field they do have.
+			if !strings.Contains(err.Error(), "spec.managementPolicies") || strings.Contains(err.Error(), "deletionPolicy") {
+				t.Errorf("Observe error = %q, want it to point at spec.managementPolicies", err)
 			}
 			if got := meta.GetExternalName(cr); got != before {
 				t.Errorf("external name = %q, want it left at %q: an owner must not be adopted", got, before)
@@ -213,5 +235,31 @@ func TestOwnerIsNeverManaged(t *testing.T) {
 				t.Errorf("owner membership changed to %+v", m)
 			}
 		})
+	}
+}
+
+// TestAdoptionIsSaved proves that Observe saves the external name of a
+// membership it adopts through the spec. The managed reconciler saves a late
+// initialization only when the management policies include LateInitialize,
+// so under [Observe, Delete] the adoption would otherwise never be recorded.
+func TestAdoptionIsSaved(t *testing.T) {
+	cr := teamUser("")
+	cr.SetManagementPolicies(xpv2.ManagementPolicies{xpv2.ManagementActionObserve, xpv2.ManagementActionDelete})
+	kube, s, e := newExternalWithKube(t, cr)
+	seed(s, "team-view-only")
+
+	obs, err := e.Observe(context.Background(), cr)
+	if err != nil || !obs.ResourceExists {
+		t.Fatalf("Observe = %+v, %v, want the membership found", obs, err)
+	}
+	saved := &v1alpha1.TeamUser{}
+	if err := kube.Get(context.Background(), client.ObjectKeyFromObject(cr), saved); err != nil {
+		t.Fatal(err)
+	}
+	if got := meta.GetExternalName(saved); got != externalName {
+		t.Errorf("saved external name = %q, want %q", got, externalName)
+	}
+	if cr.Status.AtProvider.ID != memberID {
+		t.Errorf("status.atProvider = %+v, want it set after the save", cr.Status.AtProvider)
 	}
 }
