@@ -1,0 +1,15 @@
+---
+# Gives the user a role in the team. The external name is <teamId>/<userId>;
+# an existing membership is adopted.
+apiVersion: umami.m.crossplane.io/v1alpha1
+kind: TeamUser
+metadata:
+  name: example
+  namespace: default
+spec:
+  forProvider:
+    teamIdRef:
+      name: example
+    userIdRef:
+      name: example
+    role: team-view-only

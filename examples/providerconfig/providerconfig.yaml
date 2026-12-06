@@ -1,0 +1,30 @@
+---
+# A namespaced ProviderConfig reads its credentials from a Secret in its own
+# namespace. Managed resources in that namespace select it with
+# spec.providerConfigRef: {kind: ProviderConfig, name: umami}.
+apiVersion: v1
+kind: Secret
+metadata:
+  name: umami-credentials
+  namespace: default
+type: Opaque
+stringData:
+  credentials: |
+    {
+      "url": "https://umami.example.com",
+      "username": "REPLACE_WITH_ADMIN_USERNAME",
+      "password": "REPLACE_WITH_ADMIN_PASSWORD"
+    }
+---
+apiVersion: umami.m.crossplane.io/v1alpha1
+kind: ProviderConfig
+metadata:
+  name: umami
+  namespace: default
+spec:
+  credentials:
+    source: Secret
+    secretRef:
+      name: umami-credentials
+      namespace: default
+      key: credentials
