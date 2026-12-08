@@ -14,6 +14,7 @@ import (
 	"github.com/crossplane/crossplane-runtime/v2/pkg/errors"
 	"github.com/crossplane/crossplane-runtime/v2/pkg/event"
 	"github.com/crossplane/crossplane-runtime/v2/pkg/feature"
+	"github.com/crossplane/crossplane-runtime/v2/pkg/meta"
 	"github.com/crossplane/crossplane-runtime/v2/pkg/ratelimiter"
 	"github.com/crossplane/crossplane-runtime/v2/pkg/reconciler/managed"
 	"github.com/crossplane/crossplane-runtime/v2/pkg/resource"
@@ -115,6 +116,29 @@ func (c *Connector[T]) Connect(ctx context.Context, mg T) (managed.TypedExternal
 		return nil, err
 	}
 	return c.External(uc, c.Kube), nil
+}
+
+// Get fetches, with get, the Umami resource that mg's external name names.
+// found is false, with no error, while the external name is unset and once
+// Umami no longer has the resource. An external name that is not a UUID is an
+// error. kind names the resource in errors, such as "team".
+func Get[R any](ctx context.Context, mg resource.Managed, kind string, get func(context.Context, string) (R, error)) (r R, found bool, err error) {
+	var zero R
+	id := meta.GetExternalName(mg)
+	if id == "" {
+		return zero, false, nil
+	}
+	if !umami.IsUUID(id) {
+		return zero, false, errors.Errorf("external name %q is not an Umami %s id (UUID)", id, kind)
+	}
+	r, err = get(ctx, id)
+	if umami.IsNotFound(err) {
+		return zero, false, nil
+	}
+	if err != nil {
+		return zero, false, errors.Wrapf(err, "cannot get Umami %s", kind)
+	}
+	return r, true, nil
 }
 
 // A Kind describes one managed resource kind to reconcile.

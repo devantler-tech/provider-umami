@@ -15,6 +15,7 @@ import (
 	"github.com/crossplane/crossplane-runtime/v2/pkg/meta"
 	"github.com/crossplane/crossplane-runtime/v2/pkg/reconciler/managed"
 	xpv2 "github.com/crossplane/crossplane/apis/v2/core/v2"
+	"k8s.io/utils/ptr"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
@@ -80,7 +81,7 @@ func ExternalName(teamID, userID string) string {
 // identity returns the team and user of the membership: from the external
 // name when it is set, otherwise from the spec.
 func identity(cr *v1alpha1.TeamUser) (teamID, userID string, err error) {
-	specTeam, specUser := deref(cr.Spec.ForProvider.TeamID), deref(cr.Spec.ForProvider.UserID)
+	specTeam, specUser := ptr.Deref(cr.Spec.ForProvider.TeamID, ""), ptr.Deref(cr.Spec.ForProvider.UserID, "")
 	name := meta.GetExternalName(cr)
 	if name == "" {
 		if specTeam == "" || specUser == "" {
@@ -189,11 +190,4 @@ func (e *external) Delete(ctx context.Context, cr *v1alpha1.TeamUser) (managed.E
 
 func (e *external) Disconnect(_ context.Context) error {
 	return nil
-}
-
-func deref(s *string) string {
-	if s == nil {
-		return ""
-	}
-	return *s
 }

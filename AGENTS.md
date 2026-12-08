@@ -18,21 +18,21 @@ Terraform. It talks to Umami's own HTTP API.
 
 ## Repository layout
 
-| Path                                   | Contents                                                                    |
-|----------------------------------------|-----------------------------------------------------------------------------|
-| `apis/v1alpha1/*_types.go`             | the API: `Team`, `Website`, `User`, `TeamUser` and the provider configs     |
-| `apis/v1alpha1/zz_generated.*.go`      | **generated** deepcopy, managed-resource methods and reference resolvers    |
-| `package/crds/**`                      | **generated** CRDs                                                          |
-| `apis/validation_test.go`              | checks `examples/` and the CEL rules against the generated CRDs, offline    |
-| `internal/clients/umami`               | the Umami HTTP client: login, token cache, one method per endpoint          |
-| `internal/clients/umami/umamitest`     | an in-memory fake of the Umami API for tests, mirroring its quirks          |
-| `internal/controller/reconciler`       | what every controller shares: ProviderConfig → client, reconciler wiring    |
-| `internal/controller/{team,website,user,teamuser}` | one controller per kind: `Observe`, `Create`, `Update`, `Delete` |
-| `internal/controller/config`           | the `ProviderConfig` and `ClusterProviderConfig` controllers                |
-| `cmd/provider`                         | the provider binary                                                         |
-| `examples/**`                          | install, provider config and one manifest per kind (placeholders only)     |
-| `hack/validate-examples.sh`            | applies `examples/` to a throwaway cluster with `--dry-run=server` (CI)     |
-| `build/`                               | the `crossplane/build` submodule: make targets for build, lint, test, xpkg  |
+| Path                                               | Contents                                                                   |
+|----------------------------------------------------|----------------------------------------------------------------------------|
+| `apis/v1alpha1/*_types.go`                         | the API: `Team`, `Website`, `User`, `TeamUser` and the provider configs    |
+| `apis/v1alpha1/zz_generated.*.go`                  | **generated** deepcopy, managed-resource methods and reference resolvers   |
+| `package/crds/**`                                  | **generated** CRDs                                                         |
+| `apis/validation_test.go`                          | checks `examples/` and the CEL rules against the generated CRDs, offline   |
+| `internal/clients/umami`                           | the Umami HTTP client: login, token cache, one method per endpoint         |
+| `internal/clients/umami/umamitest`                 | an in-memory fake of the Umami API for tests, mirroring its quirks         |
+| `internal/controller/reconciler`                   | what every controller shares: ProviderConfig → client, reconciler wiring   |
+| `internal/controller/{team,website,user,teamuser}` | one controller per kind: `Observe`, `Create`, `Update`, `Delete`           |
+| `internal/controller/config`                       | the `ProviderConfig` and `ClusterProviderConfig` controllers               |
+| `cmd/provider`                                     | the provider binary                                                        |
+| `examples/**`                                      | install, provider config and one manifest per kind (placeholders only)     |
+| `hack/validate-examples.sh`                        | applies `examples/` to a throwaway cluster with `--dry-run=server` (CI)    |
+| `build/`                                           | the `crossplane/build` submodule: make targets for build, lint, test, xpkg |
 
 ## Authentication
 
@@ -48,12 +48,12 @@ other credential sources need a `ClusterProviderConfig`.
 Verified against `umami-software/umami` **v3.5.1** (`src/app/api/**/route.ts`, `src/queries/prisma`,
 `src/permissions`, `src/lib/schema.ts`):
 
-| Kind     | Observe                              | Create                       | Update                                                    | Delete                                  |
-|----------|--------------------------------------|------------------------------|-----------------------------------------------------------|-----------------------------------------|
-| Team     | `GET /api/teams/:id` (404 = gone)    | `POST /api/teams`            | `POST /api/teams/:id`                                     | `DELETE /api/teams/:id`                 |
-| Website  | `GET /api/websites/:id` (`null`)     | `POST /api/websites` (+`id`) | `POST /api/websites/:id/transfer`, `POST /api/websites/:id` | `DELETE /api/websites/:id`            |
-| User     | `GET /api/users/:id` (`null`)        | `POST /api/users` (+`id`)    | `POST /api/users/:id` (username, role — never password)   | `DELETE /api/users/:id`                 |
-| TeamUser | `GET /api/teams/:t/users/:u` (`null`) | `POST /api/teams/:t/users`  | `POST /api/teams/:t/users/:u`                             | `DELETE /api/teams/:t/users/:u`         |
+| Kind     | Observe                               | Create                       | Update                                                      | Delete                          |
+|----------|---------------------------------------|------------------------------|-------------------------------------------------------------|---------------------------------|
+| Team     | `GET /api/teams/:id` (404 = gone)     | `POST /api/teams`            | `POST /api/teams/:id`                                       | `DELETE /api/teams/:id`         |
+| Website  | `GET /api/websites/:id` (`null`)      | `POST /api/websites` (+`id`) | `POST /api/websites/:id/transfer`, `POST /api/websites/:id` | `DELETE /api/websites/:id`      |
+| User     | `GET /api/users/:id` (`null`)         | `POST /api/users` (+`id`)    | `POST /api/users/:id` (username, role — never password)     | `DELETE /api/users/:id`         |
+| TeamUser | `GET /api/teams/:t/users/:u` (`null`) | `POST /api/teams/:t/users`   | `POST /api/teams/:t/users/:u`                               | `DELETE /api/teams/:t/users/:u` |
 
 `FindUserByUsername` uses `GET /api/admin/users?search=` to name the existing user when a create
 collides. Quirks the code relies on, each covered by a test against `umamitest`: a missing website,
