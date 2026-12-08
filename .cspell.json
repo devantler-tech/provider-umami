@@ -79,6 +79,7 @@
     "imagelight",
     "ineffassign",
     "jscpd",
+    "ksail",
     "kubebuilder",
     "KUBECONFIG",
     "leaderelection",
