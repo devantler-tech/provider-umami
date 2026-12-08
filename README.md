@@ -84,12 +84,12 @@ these kinds in any namespace may also administer Umami.
 All resources are namespaced, in the API group `umami.m.crossplane.io/v1alpha1`. Resources refer to
 each other by reference (`teamIdRef`, `userIdRef`), so no Umami id has to be pasted in by hand.
 
-| Resource   | Example                                         | What it manages                                         |
-|------------|-------------------------------------------------|---------------------------------------------------------|
-| `Team`     | [team.yaml](examples/team.yaml)                 | a team (its join code is never copied into `status`)    |
-| `Website`  | [website.yaml](examples/website.yaml)           | a website owned by a team, and its public share link    |
-| `User`     | [user.yaml](examples/user.yaml)                 | a login with a role (`admin`, `user` or `view-only`)    |
-| `TeamUser` | [teamuser.yaml](examples/teamuser.yaml)         | a user's role in a team (`team-manager`, `team-member` or `team-view-only`) |
+| Resource   | Example                                 | What it manages                                                             |
+|------------|-----------------------------------------|-----------------------------------------------------------------------------|
+| `Team`     | [team.yaml](examples/team.yaml)         | a team (its join code is never copied into `status`)                        |
+| `Website`  | [website.yaml](examples/website.yaml)   | a website owned by a team, and its public share link                        |
+| `User`     | [user.yaml](examples/user.yaml)         | a login with a role (`admin`, `user` or `view-only`)                        |
+| `TeamUser` | [teamuser.yaml](examples/teamuser.yaml) | a user's role in a team (`team-manager`, `team-member` or `team-view-only`) |
 
 Things to know:
 
