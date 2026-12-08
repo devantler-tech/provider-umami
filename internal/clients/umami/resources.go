@@ -156,11 +156,8 @@ func (c *Client) CreateWebsite(ctx context.Context, in CreateWebsiteInput) (*Web
 		return nil, err
 	}
 	body := map[string]any{"name": in.Name, "domain": in.Domain, "teamId": in.TeamID}
-	if in.ID != "" {
-		if err := requireIDs(in.ID); err != nil {
-			return nil, err
-		}
-		body["id"] = in.ID
+	if err := setID(body, in.ID); err != nil {
+		return nil, err
 	}
 	data, err := c.do(ctx, http.MethodPost, c.endpoint(nil, "websites"), body)
 	if err != nil {
@@ -319,11 +316,8 @@ type CreateUserInput struct {
 // users included.
 func (c *Client) CreateUser(ctx context.Context, in CreateUserInput) (*User, error) {
 	body := map[string]any{"username": in.Username, "password": in.Password, "role": in.Role}
-	if in.ID != "" {
-		if err := requireIDs(in.ID); err != nil {
-			return nil, err
-		}
-		body["id"] = in.ID
+	if err := setID(body, in.ID); err != nil {
+		return nil, err
 	}
 	data, err := c.do(ctx, http.MethodPost, c.endpoint(nil, "users"), body)
 	var apiErr *APIError

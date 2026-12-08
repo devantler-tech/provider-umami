@@ -443,3 +443,16 @@ func requireIDs(ids ...string) error {
 	}
 	return nil
 }
+
+// setID adds the id a create request asks Umami to use to body. An empty id
+// leaves body alone, so Umami picks one; any other id must be a UUID.
+func setID(body map[string]any, id string) error {
+	if id == "" {
+		return nil
+	}
+	if err := requireIDs(id); err != nil {
+		return err
+	}
+	body["id"] = id
+	return nil
+}

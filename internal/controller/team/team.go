@@ -22,11 +22,9 @@ import (
 )
 
 const (
-	errNotUUID = "external name %q is not an Umami team id (UUID)"
-	errGet     = "cannot get Umami team"
-	errCreate  = "cannot create Umami team"
-	errUpdate  = "cannot update Umami team"
-	errDelete  = "cannot delete Umami team"
+	errCreate = "cannot create Umami team"
+	errUpdate = "cannot update Umami team"
+	errDelete = "cannot delete Umami team"
 )
 
 // SetupGated adds a controller that reconciles Teams once their CRD exists.
@@ -56,20 +54,9 @@ type external struct {
 }
 
 func (e *external) Observe(ctx context.Context, cr *v1alpha1.Team) (managed.ExternalObservation, error) {
-	id := meta.GetExternalName(cr)
-	if id == "" {
-		return managed.ExternalObservation{}, nil
-	}
-	if !umami.IsUUID(id) {
-		return managed.ExternalObservation{}, errors.Errorf(errNotUUID, id)
-	}
-
-	t, err := e.client.GetTeam(ctx, id)
-	if umami.IsNotFound(err) {
-		return managed.ExternalObservation{}, nil
-	}
-	if err != nil {
-		return managed.ExternalObservation{}, errors.Wrap(err, errGet)
+	t, found, err := reconciler.Get(ctx, cr, "team", e.client.GetTeam)
+	if err != nil || !found {
+		return managed.ExternalObservation{}, err
 	}
 
 	cr.Status.AtProvider = v1alpha1.TeamObservation{

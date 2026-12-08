@@ -15,6 +15,7 @@ import (
 	"github.com/crossplane/crossplane-runtime/v2/pkg/reconciler/managed"
 	xpv2 "github.com/crossplane/crossplane/apis/v2/core/v2"
 	"github.com/google/uuid"
+	"k8s.io/utils/ptr"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
@@ -24,9 +25,7 @@ import (
 )
 
 const (
-	errNotUUID    = "external name %q is not an Umami website id (UUID)"
 	errNoTeam     = "spec.forProvider.teamId is not set; set it or resolve teamIdRef or teamIdSelector"
-	errGet        = "cannot get Umami website"
 	errCreate     = "cannot create Umami website"
 	errTransfer   = "cannot transfer Umami website to its team"
 	errClearShare = "cannot remove the share links of the Umami website"
@@ -62,36 +61,25 @@ type external struct {
 }
 
 func (e *external) Observe(ctx context.Context, cr *v1alpha1.Website) (managed.ExternalObservation, error) {
-	id := meta.GetExternalName(cr)
-	if id == "" {
-		return managed.ExternalObservation{}, nil
-	}
-	if !umami.IsUUID(id) {
-		return managed.ExternalObservation{}, errors.Errorf(errNotUUID, id)
-	}
-
-	w, err := e.client.GetWebsite(ctx, id)
-	if umami.IsNotFound(err) {
-		return managed.ExternalObservation{}, nil
-	}
-	if err != nil {
-		return managed.ExternalObservation{}, errors.Wrap(err, errGet)
+	w, found, err := reconciler.Get(ctx, cr, "website", e.client.GetWebsite)
+	if err != nil || !found {
+		return managed.ExternalObservation{}, err
 	}
 
 	cr.Status.AtProvider = v1alpha1.WebsiteObservation{
 		ID:        w.ID,
 		Name:      w.Name,
 		Domain:    w.Domain,
-		ShareID:   deref(w.ShareID),
-		TeamID:    deref(w.TeamID),
-		UserID:    deref(w.UserID),
+		ShareID:   ptr.Deref(w.ShareID, ""),
+		TeamID:    ptr.Deref(w.TeamID, ""),
+		UserID:    ptr.Deref(w.UserID, ""),
 		CreatedAt: w.CreatedAt,
 	}
 	cr.SetConditions(xpv2.Available())
 
 	c := diff(cr.Spec.ForProvider, cr.Status.AtProvider)
 	if c.none() {
-		if c, err = e.strayShares(ctx, id, cr.Spec.ForProvider.ShareID, c); err != nil {
+		if c, err = e.strayShares(ctx, meta.GetExternalName(cr), cr.Spec.ForProvider.ShareID, c); err != nil {
 			return managed.ExternalObservation{}, err
 		}
 	}
@@ -192,7 +180,7 @@ func (e *external) Create(ctx context.Context, cr *v1alpha1.Website) (managed.Ex
 // status.atProvider earlier in the same reconcile.
 func (e *external) Update(ctx context.Context, cr *v1alpha1.Website) (managed.ExternalUpdate, error) {
 	id := meta.GetExternalName(cr)
-	c, err := e.strayShares(ctx, id, cr.Spec.ForProvider.ShareID, diff(cr.Spec.ForProvider, cr.Status.AtProvider))
+	c, err := e.strayShares(ctx, meta.GetExternalName(cr), cr.Spec.ForProvider.ShareID, diff(cr.Spec.ForProvider, cr.Status.AtProvider))
 	if err != nil {
 		return managed.ExternalUpdate{}, err
 	}
@@ -224,11 +212,4 @@ func (e *external) Delete(ctx context.Context, cr *v1alpha1.Website) (managed.Ex
 
 func (e *external) Disconnect(_ context.Context) error {
 	return nil
-}
-
-func deref(s *string) string {
-	if s == nil {
-		return ""
-	}
-	return *s
 }

@@ -26,12 +26,10 @@ import (
 )
 
 const (
-	errNotUUID       = "external name %q is not an Umami user id (UUID)"
 	errNoPasswordRef = "spec.forProvider.passwordSecretRef is required to create a user"
 	errGetSecret     = "cannot get the password Secret"
 	errEmptyPassword = "the password Secret %s has no value for key %q"
 	errUserExists    = "Umami already has a user named %q with id %s; set the crossplane.io/external-name annotation to that id to adopt it"
-	errGet           = "cannot get Umami user"
 	errCreate        = "cannot create Umami user"
 	errUpdate        = "cannot update Umami user"
 	errDelete        = "cannot delete Umami user"
@@ -66,20 +64,9 @@ type external struct {
 }
 
 func (e *external) Observe(ctx context.Context, cr *v1alpha1.User) (managed.ExternalObservation, error) {
-	id := meta.GetExternalName(cr)
-	if id == "" {
-		return managed.ExternalObservation{}, nil
-	}
-	if !umami.IsUUID(id) {
-		return managed.ExternalObservation{}, xperrors.Errorf(errNotUUID, id)
-	}
-
-	u, err := e.client.GetUser(ctx, id)
-	if umami.IsNotFound(err) {
-		return managed.ExternalObservation{}, nil
-	}
-	if err != nil {
-		return managed.ExternalObservation{}, xperrors.Wrap(err, errGet)
+	u, found, err := reconciler.Get(ctx, cr, "user", e.client.GetUser)
+	if err != nil || !found {
+		return managed.ExternalObservation{}, err
 	}
 
 	cr.Status.AtProvider = v1alpha1.UserObservation{
