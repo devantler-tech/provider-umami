@@ -18,7 +18,7 @@ import (
 
 	"github.com/devantler-tech/provider-umami/apis/v1alpha1"
 	"github.com/devantler-tech/provider-umami/internal/clients/umami/umamitest"
-	"github.com/devantler-tech/provider-umami/internal/controller/controllertest"
+	"github.com/devantler-tech/provider-umami/internal/controller/fixtures"
 )
 
 const (
@@ -29,7 +29,7 @@ const (
 func newExternal(t *testing.T) (*umamitest.Server, managed.TypedExternalClient[*v1alpha1.Team]) {
 	t.Helper()
 	s := umamitest.New(t)
-	c := controllertest.AdminClient(t, s)
+	c := fixtures.AdminClient(t, s)
 	return s, NewExternal(c, nil)
 }
 
@@ -80,7 +80,7 @@ func TestObserve(t *testing.T) {
 			s.Teams[teamID] = &umamitest.Team{ID: teamID, Name: teamName, AccessCode: "team_code"}
 
 			got, err := e.Observe(context.Background(), tc.cr)
-			controllertest.CheckObservation(t, tc.want, got, err, tc.wantErr)
+			fixtures.CheckObservation(t, tc.want, got, err, tc.wantErr)
 			if got.ResourceExists {
 				want := v1alpha1.TeamObservation{ID: teamID, Name: teamName, CreatedAt: "2026-01-01T00:00:00.000Z"}
 				if diff := cmp.Diff(want, tc.cr.Status.AtProvider); diff != "" {

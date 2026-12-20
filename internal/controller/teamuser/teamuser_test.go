@@ -22,7 +22,7 @@ import (
 
 	"github.com/devantler-tech/provider-umami/apis/v1alpha1"
 	"github.com/devantler-tech/provider-umami/internal/clients/umami/umamitest"
-	"github.com/devantler-tech/provider-umami/internal/controller/controllertest"
+	"github.com/devantler-tech/provider-umami/internal/controller/fixtures"
 )
 
 const (
@@ -51,7 +51,7 @@ func newExternalWithKube(t *testing.T, objs ...client.Object) (client.Client, *u
 	s := umamitest.New(t)
 	s.Teams[teamID] = &umamitest.Team{ID: teamID, Name: "Example"}
 	s.Users[userID] = &umamitest.User{ID: userID, Username: "customer", Password: "initial-placeholder", Role: "view-only"}
-	c := controllertest.AdminClient(t, s)
+	c := fixtures.AdminClient(t, s)
 	return kube, s, NewExternal(c, kube)
 }
 
@@ -130,7 +130,7 @@ func TestObserve(t *testing.T) {
 			}
 
 			got, err := e.Observe(context.Background(), tc.cr)
-			controllertest.CheckObservation(t, tc.want, got, err, tc.wantErr)
+			fixtures.CheckObservation(t, tc.want, got, err, tc.wantErr)
 			if tc.wantExternal != "" && meta.GetExternalName(tc.cr) != tc.wantExternal {
 				t.Errorf("external name = %q, want %q", meta.GetExternalName(tc.cr), tc.wantExternal)
 			}

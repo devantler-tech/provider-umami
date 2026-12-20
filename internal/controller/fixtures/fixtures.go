@@ -2,8 +2,8 @@
 //
 // SPDX-License-Identifier: Apache-2.0
 
-// Package controllertest contains fixtures shared by the Umami controller tests.
-package controllertest
+// Package fixtures contains test helpers shared by the Umami controllers.
+package fixtures
 
 import (
 	"context"
