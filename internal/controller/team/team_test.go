@@ -17,8 +17,8 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/devantler-tech/provider-umami/apis/v1alpha1"
-	"github.com/devantler-tech/provider-umami/internal/clients/umami"
 	"github.com/devantler-tech/provider-umami/internal/clients/umami/umamitest"
+	"github.com/devantler-tech/provider-umami/internal/controller/controllertest"
 )
 
 const (
@@ -29,10 +29,7 @@ const (
 func newExternal(t *testing.T) (*umamitest.Server, managed.TypedExternalClient[*v1alpha1.Team]) {
 	t.Helper()
 	s := umamitest.New(t)
-	c, err := umami.New(umami.Credentials{URL: s.URL, Username: umamitest.AdminUsername, Password: umamitest.AdminPassword}, umami.WithTokenCache(umami.NewTokenCache()))
-	if err != nil {
-		t.Fatalf("umami.New: %v", err)
-	}
+	c := controllertest.AdminClient(t, s)
 	return s, NewExternal(c, nil)
 }
 
@@ -46,6 +43,7 @@ func team(externalName, name string) *v1alpha1.Team {
 }
 
 func TestObserve(t *testing.T) {
+	current := managed.ExternalObservation{ResourceExists: true, ResourceUpToDate: true}
 	cases := map[string]struct {
 		cr      *v1alpha1.Team
 		want    managed.ExternalObservation
@@ -65,7 +63,7 @@ func TestObserve(t *testing.T) {
 		},
 		"UpToDate": {
 			cr:   team(teamID, teamName),
-			want: managed.ExternalObservation{ResourceExists: true, ResourceUpToDate: true},
+			want: current,
 		},
 		"NameDrift": {
 			cr:   team(teamID, "Renamed"),
@@ -73,7 +71,7 @@ func TestObserve(t *testing.T) {
 		},
 		"ObserveOnlyWithoutSpec": {
 			cr:   team(teamID, ""),
-			want: managed.ExternalObservation{ResourceExists: true, ResourceUpToDate: true},
+			want: current,
 		},
 	}
 	for name, tc := range cases {
@@ -82,12 +80,7 @@ func TestObserve(t *testing.T) {
 			s.Teams[teamID] = &umamitest.Team{ID: teamID, Name: teamName, AccessCode: "team_code"}
 
 			got, err := e.Observe(context.Background(), tc.cr)
-			if (err != nil) != tc.wantErr {
-				t.Fatalf("Observe error = %v, wantErr %v", err, tc.wantErr)
-			}
-			if diff := cmp.Diff(tc.want, got); diff != "" {
-				t.Errorf("Observe (-want +got):\n%s", diff)
-			}
+			controllertest.CheckObservation(t, tc.want, got, err, tc.wantErr)
 			if got.ResourceExists {
 				want := v1alpha1.TeamObservation{ID: teamID, Name: teamName, CreatedAt: "2026-01-01T00:00:00.000Z"}
 				if diff := cmp.Diff(want, tc.cr.Status.AtProvider); diff != "" {
