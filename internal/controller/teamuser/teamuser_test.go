@@ -21,8 +21,8 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
 	"github.com/devantler-tech/provider-umami/apis/v1alpha1"
-	"github.com/devantler-tech/provider-umami/internal/clients/umami"
 	"github.com/devantler-tech/provider-umami/internal/clients/umami/umamitest"
+	"github.com/devantler-tech/provider-umami/internal/controller/fixtures"
 )
 
 const (
@@ -51,10 +51,7 @@ func newExternalWithKube(t *testing.T, objs ...client.Object) (client.Client, *u
 	s := umamitest.New(t)
 	s.Teams[teamID] = &umamitest.Team{ID: teamID, Name: "Example"}
 	s.Users[userID] = &umamitest.User{ID: userID, Username: "customer", Password: "initial-placeholder", Role: "view-only"}
-	c, err := umami.New(umami.Credentials{URL: s.URL, Username: umamitest.AdminUsername, Password: umamitest.AdminPassword}, umami.WithTokenCache(umami.NewTokenCache()))
-	if err != nil {
-		t.Fatalf("umami.New: %v", err)
-	}
+	c := fixtures.AdminClient(t, s)
 	return kube, s, NewExternal(c, kube)
 }
 
@@ -133,12 +130,7 @@ func TestObserve(t *testing.T) {
 			}
 
 			got, err := e.Observe(context.Background(), tc.cr)
-			if (err != nil) != tc.wantErr {
-				t.Fatalf("Observe error = %v, wantErr %v", err, tc.wantErr)
-			}
-			if diff := cmp.Diff(tc.want, got); diff != "" {
-				t.Errorf("Observe (-want +got):\n%s", diff)
-			}
+			fixtures.CheckObservation(t, tc.want, got, err, tc.wantErr)
 			if tc.wantExternal != "" && meta.GetExternalName(tc.cr) != tc.wantExternal {
 				t.Errorf("external name = %q, want %q", meta.GetExternalName(tc.cr), tc.wantExternal)
 			}
@@ -252,13 +244,7 @@ func TestAdoptionIsSaved(t *testing.T) {
 	if err != nil || !obs.ResourceExists {
 		t.Fatalf("Observe = %+v, %v, want the membership found", obs, err)
 	}
-	saved := &v1alpha1.TeamUser{}
-	if err := kube.Get(context.Background(), client.ObjectKeyFromObject(cr), saved); err != nil {
-		t.Fatal(err)
-	}
-	if got := meta.GetExternalName(saved); got != externalName {
-		t.Errorf("saved external name = %q, want %q", got, externalName)
-	}
+	checkSavedExternalName(t, kube, cr, externalName)
 	if cr.Status.AtProvider.ID != memberID {
 		t.Errorf("status.atProvider = %+v, want it set after the save", cr.Status.AtProvider)
 	}
@@ -285,11 +271,16 @@ func TestAdoptionConflictsWithAConcurrentChange(t *testing.T) {
 	if _, err := e.Observe(context.Background(), cr); err == nil {
 		t.Fatal("Observe saved an external name over a newer object, want a conflict")
 	}
+	checkSavedExternalName(t, kube, cr, "")
+}
+
+func checkSavedExternalName(t *testing.T, kube client.Client, cr *v1alpha1.TeamUser, want string) {
+	t.Helper()
 	saved := &v1alpha1.TeamUser{}
 	if err := kube.Get(context.Background(), client.ObjectKeyFromObject(cr), saved); err != nil {
 		t.Fatal(err)
 	}
-	if got := meta.GetExternalName(saved); got != "" {
-		t.Errorf("saved external name = %q, want none until the next reconcile", got)
+	if got := meta.GetExternalName(saved); got != want {
+		t.Errorf("saved external name = %q, want %q", got, want)
 	}
 }

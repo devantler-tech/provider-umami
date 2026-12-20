@@ -17,8 +17,8 @@ import (
 	"k8s.io/utils/ptr"
 
 	"github.com/devantler-tech/provider-umami/apis/v1alpha1"
-	"github.com/devantler-tech/provider-umami/internal/clients/umami"
 	"github.com/devantler-tech/provider-umami/internal/clients/umami/umamitest"
+	"github.com/devantler-tech/provider-umami/internal/controller/fixtures"
 )
 
 const (
@@ -32,10 +32,7 @@ func newExternal(t *testing.T) (*umamitest.Server, managed.TypedExternalClient[*
 	s := umamitest.New(t)
 	s.Teams[teamA] = &umamitest.Team{ID: teamA, Name: "A"}
 	s.Teams[teamB] = &umamitest.Team{ID: teamB, Name: "B"}
-	c, err := umami.New(umami.Credentials{URL: s.URL, Username: umamitest.AdminUsername, Password: umamitest.AdminPassword}, umami.WithTokenCache(umami.NewTokenCache()))
-	if err != nil {
-		t.Fatalf("umami.New: %v", err)
-	}
+	c := fixtures.AdminClient(t, s)
 	return s, NewExternal(c, nil)
 }
 
@@ -151,12 +148,7 @@ func TestObserve(t *testing.T) {
 			seed(s, tc.shares...)
 
 			got, err := e.Observe(context.Background(), tc.cr)
-			if (err != nil) != tc.wantErr {
-				t.Fatalf("Observe error = %v, wantErr %v", err, tc.wantErr)
-			}
-			if diff := cmp.Diff(tc.want, got); diff != "" {
-				t.Errorf("Observe (-want +got):\n%s", diff)
-			}
+			fixtures.CheckObservation(t, tc.want, got, err, tc.wantErr)
 			if got.ResourceExists && tc.cr.Status.AtProvider.ID != websiteID {
 				t.Errorf("status.atProvider.id = %q, want %q", tc.cr.Status.AtProvider.ID, websiteID)
 			}
@@ -174,9 +166,7 @@ func TestCreateWithExternalName(t *testing.T) {
 	if err != nil || obs.ResourceExists {
 		t.Fatalf("Observe before Create = %+v, %v, want not existing", obs, err)
 	}
-	if _, err := e.Create(context.Background(), cr); err != nil {
-		t.Fatalf("Create: %v", err)
-	}
+	fixtures.Create(t, e, cr)
 	if got := meta.GetExternalName(cr); got != websiteID {
 		t.Errorf("external name = %q, want %q", got, websiteID)
 	}
@@ -199,13 +189,8 @@ func TestCreateWithoutExternalName(t *testing.T) {
 	s, e := newExternal(t)
 	cr := website("")
 
-	if _, err := e.Create(context.Background(), cr); err != nil {
-		t.Fatalf("Create: %v", err)
-	}
-	id := meta.GetExternalName(cr)
-	if !umami.IsUUID(id) {
-		t.Fatalf("external name = %q, want the id the provider picked", id)
-	}
+	fixtures.Create(t, e, cr)
+	id := fixtures.GeneratedID(t, cr)
 	if _, ok := s.Websites[id]; !ok {
 		t.Fatalf("external name %q is not the id of a website in Umami", id)
 	}

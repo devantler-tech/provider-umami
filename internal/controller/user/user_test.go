@@ -20,8 +20,8 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
 	"github.com/devantler-tech/provider-umami/apis/v1alpha1"
-	"github.com/devantler-tech/provider-umami/internal/clients/umami"
 	"github.com/devantler-tech/provider-umami/internal/clients/umami/umamitest"
+	"github.com/devantler-tech/provider-umami/internal/controller/fixtures"
 )
 
 const (
@@ -35,10 +35,7 @@ const (
 func newExternal(t *testing.T, objs ...client.Object) (*umamitest.Server, client.Client, managed.TypedExternalClient[*v1alpha1.User]) {
 	t.Helper()
 	s := umamitest.New(t)
-	c, err := umami.New(umami.Credentials{URL: s.URL, Username: umamitest.AdminUsername, Password: umamitest.AdminPassword}, umami.WithTokenCache(umami.NewTokenCache()))
-	if err != nil {
-		t.Fatalf("umami.New: %v", err)
-	}
+	c := fixtures.AdminClient(t, s)
 	kube := fake.NewClientBuilder().WithObjects(objs...).Build()
 	return s, kube, NewExternal(c, kube)
 }
@@ -119,12 +116,7 @@ func TestObserve(t *testing.T) {
 			seed(s)
 
 			got, err := e.Observe(context.Background(), tc.cr)
-			if (err != nil) != tc.wantErr {
-				t.Fatalf("Observe error = %v, wantErr %v", err, tc.wantErr)
-			}
-			if diff := cmp.Diff(tc.want, got); diff != "" {
-				t.Errorf("Observe (-want +got):\n%s", diff)
-			}
+			fixtures.CheckObservation(t, tc.want, got, err, tc.wantErr)
 			if got.ResourceExists {
 				want := v1alpha1.UserObservation{ID: userID, Username: testUsername, Role: "view-only", CreatedAt: "2026-01-01T00:00:00.000Z"}
 				if diff := cmp.Diff(want, tc.cr.Status.AtProvider); diff != "" {
@@ -139,9 +131,7 @@ func TestCreateWithExternalName(t *testing.T) {
 	s, _, e := newExternal(t, secret(namespace, map[string]string{testSecretKey: password}))
 	cr := user(userID)
 
-	if _, err := e.Create(context.Background(), cr); err != nil {
-		t.Fatalf("Create: %v", err)
-	}
+	fixtures.Create(t, e, cr)
 	if got := meta.GetExternalName(cr); got != userID {
 		t.Errorf("external name = %q, want %q", got, userID)
 	}
@@ -155,13 +145,8 @@ func TestCreateWithoutExternalName(t *testing.T) {
 	s, _, e := newExternal(t, secret(namespace, map[string]string{testSecretKey: password}))
 	cr := user("")
 
-	if _, err := e.Create(context.Background(), cr); err != nil {
-		t.Fatalf("Create: %v", err)
-	}
-	id := meta.GetExternalName(cr)
-	if !umami.IsUUID(id) {
-		t.Fatalf("external name = %q, want the id the provider picked", id)
-	}
+	fixtures.Create(t, e, cr)
+	id := fixtures.GeneratedID(t, cr)
 	if _, ok := s.Users[id]; !ok {
 		t.Errorf("external name %q is not the id of a user in Umami", id)
 	}
@@ -249,9 +234,7 @@ func TestCreateUsernameTaken(t *testing.T) {
 func TestPasswordNeverReset(t *testing.T) {
 	s, kube, e := newExternal(t, secret(namespace, map[string]string{testSecretKey: password}))
 	cr := user(userID)
-	if _, err := e.Create(context.Background(), cr); err != nil {
-		t.Fatalf("Create: %v", err)
-	}
+	fixtures.Create(t, e, cr)
 
 	// The customer changes their password in Umami, and the Secret changes.
 	s.Users[userID].Password = "changed-by-customer"

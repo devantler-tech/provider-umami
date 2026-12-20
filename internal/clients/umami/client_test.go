@@ -31,6 +31,32 @@ func newTestClient(t *testing.T, s *umamitest.Server) *Client {
 	return c
 }
 
+func newHTTPTestClient(t *testing.T, password string, handler http.HandlerFunc, opts ...Option) *Client {
+	t.Helper()
+	srv := httptest.NewServer(handler)
+	t.Cleanup(srv.Close)
+	creds := Credentials{URL: umamitest.LocalURL(srv.URL), Username: "a", Password: password}
+	c, err := New(creds, append(opts, WithTokenCache(NewTokenCache()))...)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	return c
+}
+
+func serveFixtureLogin(w http.ResponseWriter, r *http.Request) bool {
+	if r.URL.Path != loginPath {
+		return false
+	}
+	_, _ = w.Write([]byte(adminLogin))
+	return true
+}
+
+const fixtureWebsiteID = "00000000-0000-4000-8000-000000000001"
+
+func fixtureRequestPaths() map[string]string {
+	return map[string]string{"Login": loginPath, "Resource": "/api/websites/" + fixtureWebsiteID}
+}
+
 func TestParseCredentials(t *testing.T) {
 	cases := map[string]struct {
 		in      string
@@ -130,8 +156,7 @@ func TestPlainHTTPOnlyInsideTheCluster(t *testing.T) {
 // TestHTTPS proves the client works against an https Umami.
 func TestHTTPS(t *testing.T) {
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == loginPath {
-			_, _ = w.Write([]byte(adminLogin))
+		if serveFixtureLogin(w, r) {
 			return
 		}
 		_, _ = w.Write([]byte("null"))
@@ -141,7 +166,7 @@ func TestHTTPS(t *testing.T) {
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
-	if _, err := c.GetWebsite(context.Background(), "00000000-0000-4000-8000-000000000001"); !IsNotFound(err) {
+	if _, err := c.GetWebsite(context.Background(), fixtureWebsiteID); !IsNotFound(err) {
 		t.Errorf("GetWebsite over https: error = %v, want not found", err)
 	}
 }
@@ -217,30 +242,26 @@ func TestTimeout(t *testing.T) {
 }
 
 func TestResponseSizeLimit(t *testing.T) {
-	const websiteID = "00000000-0000-4000-8000-000000000001"
 	// website returns a valid website of exactly n bytes.
 	website := func(n int) []byte {
-		prefix, suffix := `{"id":"`+websiteID+`","name":"`, `"}`
+		prefix, suffix := `{"id":"`+fixtureWebsiteID+`","name":"`, `"}`
 		return []byte(prefix + strings.Repeat("x", n-len(prefix)-len(suffix)) + suffix)
 	}
 	var size atomic.Int64
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == loginPath {
-			_, _ = w.Write([]byte(adminLogin))
+	c := newHTTPTestClient(t, "b", func(w http.ResponseWriter, r *http.Request) {
+		if serveFixtureLogin(w, r) {
 			return
 		}
 		_, _ = w.Write(website(int(size.Load())))
-	}))
-	t.Cleanup(srv.Close)
-	c, _ := New(Credentials{URL: umamitest.LocalURL(srv.URL), Username: "a", Password: "b"}, WithTokenCache(NewTokenCache()))
+	})
 	ctx := context.Background()
 
 	size.Store(maxResponseBytes)
-	if w, err := c.GetWebsite(ctx, websiteID); err != nil || w.ID != websiteID {
+	if w, err := c.GetWebsite(ctx, fixtureWebsiteID); err != nil || w.ID != fixtureWebsiteID {
 		t.Errorf("a response of exactly %d bytes: website = %v, error = %v, want it read whole", maxResponseBytes, w, err)
 	}
 	size.Store(maxResponseBytes + 1)
-	if _, err := c.GetWebsite(ctx, websiteID); err == nil || !strings.Contains(err.Error(), "larger than") {
+	if _, err := c.GetWebsite(ctx, fixtureWebsiteID); err == nil || !strings.Contains(err.Error(), "larger than") {
 		t.Errorf("a response of %d bytes: error = %v, want one saying it is too large", maxResponseBytes+1, err)
 	}
 }
@@ -256,27 +277,22 @@ func TestRedirectsAreRefused(t *testing.T) {
 	}))
 	t.Cleanup(elsewhere.Close)
 
-	for name, redirect := range map[string]string{
-		"Login":    loginPath,
-		"Resource": "/api/websites/00000000-0000-4000-8000-000000000001",
-	} {
+	for name, redirect := range fixtureRequestPaths() {
 		for client, opts := range map[string][]Option{
 			"DefaultClient": nil,
 			"CallerClient":  {WithHTTPClient(&http.Client{})},
 		} {
 			t.Run(name+"/"+client, func(t *testing.T) {
 				followed.Store(false)
-				srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				c := newHTTPTestClient(t, password, func(w http.ResponseWriter, r *http.Request) {
 					if r.URL.Path == redirect {
 						http.Redirect(w, r, elsewhere.URL+r.URL.Path, http.StatusTemporaryRedirect)
 						return
 					}
 					_, _ = w.Write([]byte(adminLogin))
-				}))
-				t.Cleanup(srv.Close)
-				c, _ := New(Credentials{URL: umamitest.LocalURL(srv.URL), Username: "a", Password: password}, append(opts, WithTokenCache(NewTokenCache()))...)
+				}, opts...)
 
-				_, err := c.GetWebsite(context.Background(), "00000000-0000-4000-8000-000000000001")
+				_, err := c.GetWebsite(context.Background(), fixtureWebsiteID)
 				if !errors.Is(err, errRedirect) {
 					t.Errorf("error = %v, want the redirect refused", err)
 				}
@@ -295,22 +311,17 @@ func TestRedirectsAreRefused(t *testing.T) {
 // does not follow, because it has no Location, is refused too rather than
 // read as an empty body.
 func TestRedirectWithoutLocationIsRefused(t *testing.T) {
-	for name, path := range map[string]string{
-		"Login":    loginPath,
-		"Resource": "/api/websites/00000000-0000-4000-8000-000000000001",
-	} {
+	for name, path := range fixtureRequestPaths() {
 		t.Run(name, func(t *testing.T) {
-			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			c := newHTTPTestClient(t, "b", func(w http.ResponseWriter, r *http.Request) {
 				if r.URL.Path == path {
 					w.WriteHeader(http.StatusFound)
 					return
 				}
 				_, _ = w.Write([]byte(adminLogin))
-			}))
-			t.Cleanup(srv.Close)
-			c, _ := New(Credentials{URL: umamitest.LocalURL(srv.URL), Username: "a", Password: "b"}, WithTokenCache(NewTokenCache()))
+			})
 
-			_, err := c.GetWebsite(context.Background(), "00000000-0000-4000-8000-000000000001")
+			_, err := c.GetWebsite(context.Background(), fixtureWebsiteID)
 			if !errors.Is(err, errRedirect) || IsNotFound(err) {
 				t.Errorf("error = %v, want the redirect refused and not read as not found", err)
 			}
@@ -322,14 +333,13 @@ func TestRedirectWithoutLocationIsRefused(t *testing.T) {
 // such as a proxy answering for a wrong URL, never reads as a missing managed
 // object: on deletion that would release the resource without deleting it.
 func TestLoginNotFoundIsNotMissingObject(t *testing.T) {
-	const websiteID = "00000000-0000-4000-8000-000000000001"
 	for name, tokenExpired := range map[string]bool{
 		"FirstLogin":         false,
 		"LoginAfterRejected": true,
 	} {
 		t.Run(name, func(t *testing.T) {
 			var logins atomic.Int32
-			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			c := newHTTPTestClient(t, "b", func(w http.ResponseWriter, r *http.Request) {
 				if r.URL.Path == loginPath {
 					if tokenExpired && logins.Add(1) == 1 {
 						_, _ = w.Write([]byte(adminLogin))
@@ -341,11 +351,9 @@ func TestLoginNotFoundIsNotMissingObject(t *testing.T) {
 				}
 				// The token is always refused, so the client logs in again.
 				w.WriteHeader(http.StatusUnauthorized)
-			}))
-			t.Cleanup(srv.Close)
-			c, _ := New(Credentials{URL: umamitest.LocalURL(srv.URL), Username: "a", Password: "b"}, WithTokenCache(NewTokenCache()))
+			})
 
-			_, err := c.GetWebsite(context.Background(), websiteID)
+			_, err := c.GetWebsite(context.Background(), fixtureWebsiteID)
 			if err == nil || IsNotFound(err) || !strings.Contains(err.Error(), "cannot log in") {
 				t.Errorf("error = %v, want a login error that is not \"not found\"", err)
 			}
@@ -358,17 +366,14 @@ func TestLoginNotFoundIsNotMissingObject(t *testing.T) {
 func TestEmptyBodyIsNotMissingObject(t *testing.T) {
 	for name, body := range map[string]string{"Empty": "", "Whitespace": " \n"} {
 		t.Run(name, func(t *testing.T) {
-			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if r.URL.Path == loginPath {
-					_, _ = w.Write([]byte(adminLogin))
+			c := newHTTPTestClient(t, "b", func(w http.ResponseWriter, r *http.Request) {
+				if serveFixtureLogin(w, r) {
 					return
 				}
 				_, _ = w.Write([]byte(body))
-			}))
-			t.Cleanup(srv.Close)
-			c, _ := New(Credentials{URL: umamitest.LocalURL(srv.URL), Username: "a", Password: "b"}, WithTokenCache(NewTokenCache()))
+			})
 
-			_, err := c.GetWebsite(context.Background(), "00000000-0000-4000-8000-000000000001")
+			_, err := c.GetWebsite(context.Background(), fixtureWebsiteID)
 			if err == nil || IsNotFound(err) {
 				t.Errorf("error = %v, want an error that is not \"not found\"", err)
 			}
@@ -462,15 +467,20 @@ func TestAPIErrorDetails(t *testing.T) {
 	}
 }
 
-func TestLoginCachesToken(t *testing.T) {
-	s := umamitest.New(t)
-	c := newTestClient(t, s)
-	ctx := context.Background()
-
+func createFixtureTeam(ctx context.Context, t *testing.T, c *Client) *Team {
+	t.Helper()
 	team, err := c.CreateTeam(ctx, "Example")
 	if err != nil {
 		t.Fatalf("CreateTeam: %v", err)
 	}
+	return team
+}
+
+func TestLoginCachesToken(t *testing.T) {
+	s := umamitest.New(t)
+	c := newTestClient(t, s)
+	ctx := context.Background()
+	team := createFixtureTeam(ctx, t, c)
 	if _, err := c.GetTeam(ctx, team.ID); err != nil {
 		t.Fatalf("GetTeam: %v", err)
 	}
@@ -492,11 +502,7 @@ func TestExpiredTokenLogsInAgainOnce(t *testing.T) {
 	s := umamitest.New(t)
 	c := newTestClient(t, s)
 	ctx := context.Background()
-
-	team, err := c.CreateTeam(ctx, "Example")
-	if err != nil {
-		t.Fatalf("CreateTeam: %v", err)
-	}
+	team := createFixtureTeam(ctx, t, c)
 	s.ExpireTokens()
 	s.ResetRequests()
 
