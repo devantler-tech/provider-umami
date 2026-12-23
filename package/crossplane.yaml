@@ -4,11 +4,18 @@ kind: Provider
 metadata:
   name: provider-umami
   annotations:
-    meta.crossplane.io/source: github.com/devantler-tech/provider-umami
+    meta.crossplane.io/maintainer: Devantler Tech <https://devantler.tech>
+    meta.crossplane.io/source: https://github.com/devantler-tech/provider-umami
     meta.crossplane.io/license: Apache-2.0
-    meta.crossplane.io/description: |
-      A native Crossplane provider for Umami analytics: teams, websites,
-      users and team memberships.
+    meta.crossplane.io/description: Manage Umami analytics teams, websites, users and team memberships as Kubernetes resources.
+    meta.crossplane.io/readme: |
+      A native Go Crossplane provider for Umami analytics, version 3.x. It
+      manages teams, websites, users and team memberships, so an Umami instance
+      can be configured from Git.
+
+      It authenticates with an admin login from a Kubernetes Secret.
+      Installation and examples:
+      https://github.com/devantler-tech/provider-umami#readme
 spec:
   capabilities:
     - SafeStart
