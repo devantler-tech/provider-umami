@@ -1,6 +1,6 @@
 module github.com/devantler-tech/provider-umami
 
-go 1.26.12
+go 1.27.5
 
 tool sigs.k8s.io/controller-tools/cmd/controller-gen
 

@@ -223,12 +223,10 @@ func New(creds Credentials, opts ...Option) (*Client, error) {
 }
 
 func (c *Client) endpoint(query url.Values, segments ...string) string {
-	escaped := make([]string, 0, len(segments)+1)
-	escaped = append(escaped, "api")
+	u := c.base.JoinPath("api")
 	for _, s := range segments {
-		escaped = append(escaped, url.PathEscape(s))
+		u = u.JoinPath(url.PathEscape(s))
 	}
-	u := c.base.JoinPath(escaped...)
 	if len(query) > 0 {
 		u.RawQuery = query.Encode()
 	}
