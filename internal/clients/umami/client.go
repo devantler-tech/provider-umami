@@ -97,13 +97,15 @@ type Credentials struct {
 
 // ParseCredentials parses and validates credentials in their JSON form,
 // {"url": "...", "username": "...", "password": "..."}. Unknown keys are
-// rejected so that a misspelt key fails loudly.
+// rejected so that a misspelt key fails loudly. The error never holds the
+// username or password.
 func ParseCredentials(data []byte) (Credentials, error) {
 	var c Credentials
 	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&c); err != nil {
-		return Credentials{}, fmt.Errorf("credentials must be a JSON object with the keys url, username and password: %w", err)
+		// The decoder's message can quote the input, so it is not wrapped.
+		return Credentials{}, errors.New("credentials must be a JSON object with the keys url, username and password")
 	}
 	if _, err := parseURL(c.URL); err != nil {
 		return Credentials{}, err
