@@ -9,6 +9,33 @@ a script.
 It is a native Crossplane *provider*, the plug-in that teaches Crossplane one external system. It
 talks to the Umami 3.x HTTP API directly.
 
+This creates a team and a website that belongs to it:
+
+```yaml
+apiVersion: umami.m.crossplane.io/v1alpha1
+kind: Team
+metadata:
+  name: example
+  namespace: default
+spec:
+  forProvider:
+    name: Example
+---
+apiVersion: umami.m.crossplane.io/v1alpha1
+kind: Website
+metadata:
+  name: example
+  namespace: default
+spec:
+  forProvider:
+    name: Example
+    domain: example.com
+    teamIdRef:
+      name: example
+```
+
+Deleting these resources also deletes the analytics data; [Deleting](#deleting) says how to keep it.
+
 ## Install
 
 You need a Kubernetes cluster with Crossplane v2 installed. Apply
