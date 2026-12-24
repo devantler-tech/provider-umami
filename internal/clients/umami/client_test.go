@@ -57,6 +57,15 @@ func fixtureRequestPaths() map[string]string {
 	return map[string]string{"Login": loginPath, "Resource": "/api/websites/" + fixtureWebsiteID}
 }
 
+// TestParseCredentialsNeverQuotesTheInput: the JSON decoder's own message
+// would repeat part of the password after a bad escape.
+func TestParseCredentialsNeverQuotesTheInput(t *testing.T) {
+	_, err := ParseCredentials([]byte(`{"url":"https://umami.example.com","username":"admin","password":"\uSECRET"}`))
+	if want := "credentials must be a JSON object with the keys url, username and password"; err == nil || err.Error() != want {
+		t.Fatalf("ParseCredentials error = %v, want exactly %q", err, want)
+	}
+}
+
 func TestParseCredentials(t *testing.T) {
 	cases := map[string]struct {
 		in      string
