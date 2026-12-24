@@ -6,6 +6,8 @@
   // Dependabot updates GitHub Actions here, so Renovate leaves them alone
   "github-actions": {"enabled": false},
   // Wait a week before proposing a new release, like our other repositories
+  // The base image in our Dockerfile has no release date, so Renovate holds its updates and we make
+  // them by hand. Platform holds undated images for the same reason: nothing skips the wait.
   "minimumReleaseAge": "7 days",
   // The branches renovate should target
   "baseBranchPatterns": ["main"],
