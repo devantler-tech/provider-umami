@@ -6,8 +6,6 @@
   // Dependabot updates GitHub Actions here, so Renovate leaves them alone
   "github-actions": {"enabled": false},
   // Wait a week before proposing a new release, like our other repositories
-  // The base image in our Dockerfile has no release date, so Renovate holds its updates and we make
-  // them by hand. Platform holds undated images for the same reason: nothing skips the wait.
   "minimumReleaseAge": "7 days",
   // The branches renovate should target
   "baseBranchPatterns": ["main"],
@@ -99,6 +97,14 @@
   // PackageRules disabled below should be enabled in case of vulnerabilities
   "vulnerabilityAlerts": {"enabled": true},
   "packageRules": [
+    {
+      // The base image has no release date, so the seven-day wait would hold its
+      // updates forever. Its pull requests are never merged automatically.
+      "matchDatasources": ["docker"],
+      "matchPackageNames": ["gcr.io/distroless/static"],
+      "minimumReleaseAge": "0 days",
+      "automerge": false
+    },
     {
       // We need to ignore k8s.io/client-go older versions as they switched to
       // semantic version and old tags are still available in the repo.
