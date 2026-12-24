@@ -46,7 +46,7 @@ func main() {
 	var (
 		app            = kingpin.New(filepath.Base(os.Args[0]), "Umami support for Crossplane.").DefaultEnvars()
 		debug          = app.Flag("debug", "Run with debug logging.").Short('d').Bool()
-		leaderElection = app.Flag("leader-election", "Use leader election, so that only one provider pod works at a time, even during a rollout. Turn it off only to run the provider outside a cluster.").Short('l').Default("true").Envar("LEADER_ELECTION").Bool()
+		leaderElection = app.Flag("leader-election", "Use leader election, so that only one of the provider pods that use it works at a time, also during a rollout. Turn it off only to run the provider outside a cluster.").Short('l').Default("true").Envar("LEADER_ELECTION").Bool()
 
 		syncInterval            = app.Flag("sync", "How often the informer caches are resynced. This does not check resources for drift; --poll does.").Short('s').Default("1h").Duration()
 		pollInterval            = app.Flag("poll", "How often individual resources will be checked for drift from the desired state").Default("1m").Duration()
