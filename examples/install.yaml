@@ -1,8 +1,8 @@
 ---
-# Installs the provider. Replace the tag with a released version.
+# Installs the provider. Renovate proposes each new release once a week.
 apiVersion: pkg.crossplane.io/v1
 kind: Provider
 metadata:
   name: provider-umami
 spec:
-  package: ghcr.io/devantler-tech/provider-umami:v0.1.0
+  package: ghcr.io/devantler-tech/provider-umami:v1.1.2

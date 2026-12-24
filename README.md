@@ -12,11 +12,11 @@ talks to the Umami 3.x HTTP API directly.
 ## Install
 
 You need a Kubernetes cluster with Crossplane v2 installed. Apply
-[`examples/install.yaml`](examples/install.yaml), with the tag changed to a
-[released version](https://github.com/devantler-tech/provider-umami/releases):
+[`examples/install.yaml`](examples/install.yaml), which names a recent
+[release](https://github.com/devantler-tech/provider-umami/releases):
 
 ```sh
-kubectl apply -f examples/install.yaml
+kubectl apply -f https://raw.githubusercontent.com/devantler-tech/provider-umami/main/examples/install.yaml
 kubectl get providers.pkg.crossplane.io provider-umami
 ```
 
