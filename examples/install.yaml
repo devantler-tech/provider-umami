@@ -5,4 +5,4 @@ kind: Provider
 metadata:
   name: provider-umami
 spec:
-  package: ghcr.io/devantler-tech/provider-umami:v1.1.2
+  package: ghcr.io/devantler-tech/provider-umami:v1.1.7
