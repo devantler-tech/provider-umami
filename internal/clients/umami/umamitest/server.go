@@ -107,17 +107,27 @@ func LocalURL(serverURL string) string {
 	return strings.Replace(serverURL, "://127.0.0.1:", "://localhost:", 1)
 }
 
-// New starts a fake Umami holding only the admin user, at a localhost URL.
-// It is closed when the test ends.
-func New(t testing.TB) *Server {
-	t.Helper()
-	s := &Server{
+// Handler serves a fake Umami holding only the admin user, for a process that
+// runs longer than one test.
+func Handler() http.Handler {
+	return newServer().routes()
+}
+
+func newServer() *Server {
+	return &Server{
 		Teams:    map[string]*Team{},
 		Websites: map[string]*Website{},
 		Users:    map[string]*User{AdminID: {ID: AdminID, Username: AdminUsername, Password: AdminPassword, Role: "admin"}},
 		Members:  map[string]*Member{},
 		tokens:   map[string]bool{},
 	}
+}
+
+// New starts a fake Umami holding only the admin user, at a localhost URL.
+// It is closed when the test ends.
+func New(t testing.TB) *Server {
+	t.Helper()
+	s := newServer()
 	s.Server = httptest.NewServer(s.routes())
 	s.URL = LocalURL(s.URL)
 	t.Cleanup(s.Close)
