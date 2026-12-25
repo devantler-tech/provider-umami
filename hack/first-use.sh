@@ -18,7 +18,7 @@ IMAGE=fake-api:first-use
 BASE_URL=http://fake-api.default.svc:8000
 
 # Never touch another cluster than the disposable one.
-kubectl() { "${KUBECTL}" --context "kind-${KIND_CLUSTER_NAME}" "$@"; }
+kubectl() { command "${KUBECTL}" --context "kind-${KIND_CLUSTER_NAME}" "$@"; }
 
 work="$(mktemp -d)"
 show_state() {
@@ -36,9 +36,11 @@ echo "==> Starting the fake Umami"
 printf 'FROM scratch\nCOPY fake-api /fake-api\nUSER 65532\nENTRYPOINT ["/fake-api"]\n' >"${work}/Dockerfile"
 docker build --quiet --tag "${IMAGE}" "${work}"
 "${KIND}" load docker-image "${IMAGE}" --name "${KIND_CLUSTER_NAME}"
-kubectl create deployment fake-api --image="${IMAGE}" --port=8000
-kubectl expose deployment fake-api --port=8000
-kubectl rollout status deployment/fake-api --timeout=2m
+# A fake of an earlier run could be an older build.
+kubectl -n default delete deployment,service fake-api --ignore-not-found
+kubectl -n default create deployment fake-api --image="${IMAGE}" --port=8000
+kubectl -n default expose deployment fake-api --port=8000
+kubectl -n default rollout status deployment/fake-api --timeout=2m
 
 echo "==> Configuring the provider with the examples"
 sed -e "s|https://umami.example.com|${BASE_URL}|" -e "s|REPLACE_WITH_ADMIN_USERNAME|admin|" \
@@ -57,8 +59,8 @@ for file in team website user teamuser; do
 done
 for resource in "${resources[@]}"; do
 	name="${resource/\//.umami.m.crossplane.io/}"
-	kubectl wait "${name}" --for=condition=Ready --timeout=2m
-	kubectl wait "${name}" --for=condition=Synced --timeout=1m
+	kubectl -n default wait "${name}" --for=condition=Ready --timeout=2m
+	kubectl -n default wait "${name}" --for=condition=Synced --timeout=1m
 done
 
 echo "==> Deleting them"
