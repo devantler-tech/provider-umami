@@ -144,6 +144,7 @@
     "utilyaml",
     "Wrapf",
     "xperrors",
+    "xpfake",
     "XPKG",
     "XPKGS",
     "zerologlint",
