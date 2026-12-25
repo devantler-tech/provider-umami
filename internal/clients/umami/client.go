@@ -72,6 +72,8 @@ func IsNotFound(err error) bool {
 type APIError struct {
 	StatusCode int
 	Message    string
+	// missing is whether Umami itself answered that the object does not exist.
+	missing bool
 }
 
 func (e *APIError) Error() string {
@@ -81,9 +83,10 @@ func (e *APIError) Error() string {
 	return fmt.Sprintf("umami API answered HTTP %d: %s", e.StatusCode, e.Message)
 }
 
-// Is lets errors.Is(err, ErrNotFound) match a 404 response.
+// Is lets errors.Is(err, ErrNotFound) match a 404 answer that Umami
+// wrote. A 404 of a proxy in front of Umami says nothing about the object.
 func (e *APIError) Is(target error) bool {
-	return target == ErrNotFound && e.StatusCode == http.StatusNotFound
+	return target == ErrNotFound && e.missing
 }
 
 // Credentials are the contents of the ProviderConfig credentials: the base URL
@@ -405,7 +408,9 @@ func (t validationTree) details(path string, out []string) []string {
 
 type errorBody struct {
 	Error struct {
-		Message    string                    `json:"message"`
+		Message string `json:"message"`
+		// Umami sends text; a gateway may send a number.
+		Code       any                       `json:"code"`
 		Errors     []string                  `json:"errors"`
 		Properties map[string]validationTree `json:"properties"`
 	} `json:"error"`
@@ -413,8 +418,10 @@ type errorBody struct {
 
 func apiError(status int, data []byte) *APIError {
 	var b errorBody
-	msg := ""
+	msg, missing := "", false
 	if err := json.Unmarshal(data, &b); err == nil {
+		// The code tells Umami's 404 from that of a gateway that sends JSON too.
+		missing = status == http.StatusNotFound && b.Error.Code == "not-found"
 		msg = b.Error.Message
 		tree := validationTree{Errors: b.Error.Errors, Properties: b.Error.Properties}
 		if d := tree.details("", nil); len(d) > 0 {
@@ -424,7 +431,7 @@ func apiError(status int, data []byte) *APIError {
 	if msg == "" {
 		msg = truncate(strings.TrimSpace(string(data)), 200)
 	}
-	return &APIError{StatusCode: status, Message: msg}
+	return &APIError{StatusCode: status, Message: msg, missing: missing}
 }
 
 // truncate cuts s to at most n bytes without splitting a character.

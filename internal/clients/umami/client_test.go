@@ -370,18 +370,52 @@ func TestLoginNotFoundIsNotMissingObject(t *testing.T) {
 	}
 }
 
+// newAnswerClient returns a client that can log in and gets one answer to
+// every other request.
+func newAnswerClient(t *testing.T, status int, body string) *Client {
+	t.Helper()
+	return newHTTPTestClient(t, "b", func(w http.ResponseWriter, r *http.Request) {
+		if serveFixtureLogin(w, r) {
+			return
+		}
+		w.WriteHeader(status)
+		_, _ = w.Write([]byte(body))
+	})
+}
+
+// TestProxyNotFoundIsNotMissingObject proves that only a 404 that Umami wrote
+// means a missing object. A proxy answers 404 too while Umami restarts or its
+// route is missing: reading that as a missing team would create a second one.
+func TestProxyNotFoundIsNotMissingObject(t *testing.T) {
+	for name, tc := range map[string]struct {
+		body    string
+		missing bool
+	}{
+		"Umami":     {`{"error":{"message":"Team not found.","code":"not-found","status":404}}`, true},
+		"Empty":     {"", false},
+		"Page":      {"<html><body>404 Not Found</body></html>", false},
+		"Text":      {"404 page not found", false},
+		"OtherJSON": {`{"error":"Not Found","status":404}`, false},
+		"Gateway":   {`{"error":{"code":404,"message":"no route","status":"NOT_FOUND"}}`, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c := newAnswerClient(t, http.StatusNotFound, tc.body)
+			if _, err := c.GetTeam(context.Background(), fixtureWebsiteID); err == nil || IsNotFound(err) != tc.missing {
+				t.Errorf("GetTeam() error = %v, want missing %t", err, tc.missing)
+			}
+			if err := c.DeleteTeam(context.Background(), fixtureWebsiteID); (err == nil) != tc.missing {
+				t.Errorf("DeleteTeam() error = %v, want success %t", err, tc.missing)
+			}
+		})
+	}
+}
+
 // TestEmptyBodyIsNotMissingObject proves that only Umami's JSON null means a
 // missing object: an empty 200 from something in between is an error.
 func TestEmptyBodyIsNotMissingObject(t *testing.T) {
 	for name, body := range map[string]string{"Empty": "", "Whitespace": " \n"} {
 		t.Run(name, func(t *testing.T) {
-			c := newHTTPTestClient(t, "b", func(w http.ResponseWriter, r *http.Request) {
-				if serveFixtureLogin(w, r) {
-					return
-				}
-				_, _ = w.Write([]byte(body))
-			})
-
+			c := newAnswerClient(t, http.StatusOK, body)
 			_, err := c.GetWebsite(context.Background(), fixtureWebsiteID)
 			if err == nil || IsNotFound(err) {
 				t.Errorf("error = %v, want an error that is not \"not found\"", err)
