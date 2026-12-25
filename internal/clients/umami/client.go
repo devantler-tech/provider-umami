@@ -408,7 +408,9 @@ func (t validationTree) details(path string, out []string) []string {
 
 type errorBody struct {
 	Error struct {
-		Message    string                    `json:"message"`
+		Message string `json:"message"`
+		// Umami sends text; a gateway may send a number.
+		Code       any                       `json:"code"`
 		Errors     []string                  `json:"errors"`
 		Properties map[string]validationTree `json:"properties"`
 	} `json:"error"`
@@ -418,8 +420,8 @@ func apiError(status int, data []byte) *APIError {
 	var b errorBody
 	msg, missing := "", false
 	if err := json.Unmarshal(data, &b); err == nil {
-		// Every error of Umami is an object with a message.
-		missing = status == http.StatusNotFound && b.Error.Message != ""
+		// The code tells Umami's 404 from that of a gateway that sends JSON too.
+		missing = status == http.StatusNotFound && b.Error.Code == "not-found"
 		msg = b.Error.Message
 		tree := validationTree{Errors: b.Error.Errors, Properties: b.Error.Properties}
 		if d := tree.details("", nil); len(d) > 0 {

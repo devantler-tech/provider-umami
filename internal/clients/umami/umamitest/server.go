@@ -171,7 +171,11 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 }
 
 func writeError(w http.ResponseWriter, status int, message string) {
-	writeJSON(w, status, map[string]any{"error": map[string]any{"message": message, "status": status}})
+	body := map[string]any{"message": message, "status": status}
+	if status == http.StatusNotFound {
+		body["code"] = "not-found"
+	}
+	writeJSON(w, status, map[string]any{"error": body})
 }
 
 // writeInvalid answers a request body that failed validation the way Umami's

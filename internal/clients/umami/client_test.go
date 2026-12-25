@@ -383,6 +383,7 @@ func TestProxyNotFoundIsNotMissingObject(t *testing.T) {
 		"Page":      {"<html><body>404 Not Found</body></html>", false},
 		"Text":      {"404 page not found", false},
 		"OtherJSON": {`{"error":"Not Found","status":404}`, false},
+		"Gateway":   {`{"error":{"code":404,"message":"no route","status":"NOT_FOUND"}}`, false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			c := newHTTPTestClient(t, "b", func(w http.ResponseWriter, r *http.Request) {
