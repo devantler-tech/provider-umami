@@ -232,7 +232,7 @@ func TestTimeout(t *testing.T) {
 			}
 			if hang != loginPath {
 				// Log in first, so the only request under test is the hanging one.
-				c.tokens.set(c.tokenKey, "raw-token")
+				c.tokens.set(c.creds, "raw-token")
 			}
 			start := time.Now()
 			_, err = c.GetTeam(context.Background(), teamID)
@@ -538,6 +538,12 @@ func TestLoginCachesToken(t *testing.T) {
 	}
 	if s.Logins != 1 {
 		t.Errorf("logins = %d, want 1: clients with the same credentials share a token", s.Logins)
+	}
+
+	// Another password must log in by itself, so a token never outlives a changed password.
+	c3, _ := New(Credentials{URL: s.URL, Username: umamitest.AdminUsername, Password: "wrong-placeholder"}, WithTokenCache(c.tokens))
+	if _, err := c3.GetTeam(ctx, team.ID); err == nil {
+		t.Error("GetTeam with a wrong password succeeded: it used the token of other credentials")
 	}
 }
 
