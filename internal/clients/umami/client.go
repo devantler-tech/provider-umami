@@ -9,8 +9,6 @@ package umami
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -149,28 +147,28 @@ func clusterLocal(host string) bool {
 // concurrent use.
 type TokenCache struct {
 	mu     sync.Mutex
-	tokens map[string]string
+	tokens map[Credentials]string
 }
 
 // NewTokenCache returns an empty TokenCache.
 func NewTokenCache() *TokenCache {
-	return &TokenCache{tokens: map[string]string{}}
+	return &TokenCache{tokens: map[Credentials]string{}}
 }
 
-func (t *TokenCache) get(key string) string {
+func (t *TokenCache) get(key Credentials) string {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	return t.tokens[key]
 }
 
-func (t *TokenCache) set(key, token string) {
+func (t *TokenCache) set(key Credentials, token string) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	t.tokens[key] = token
 }
 
 // drop forgets token for key, unless another request has already replaced it.
-func (t *TokenCache) drop(key, token string) {
+func (t *TokenCache) drop(key Credentials, token string) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if t.tokens[key] == token {
@@ -182,11 +180,10 @@ var defaultTokenCache = NewTokenCache()
 
 // A Client talks to one Umami instance as one login.
 type Client struct {
-	base     *url.URL
-	creds    Credentials
-	http     *http.Client
-	tokens   *TokenCache
-	tokenKey string
+	base   *url.URL
+	creds  Credentials
+	http   *http.Client
+	tokens *TokenCache
 }
 
 // An Option configures a Client.
@@ -210,13 +207,11 @@ func New(creds Credentials, opts ...Option) (*Client, error) {
 	if err != nil {
 		return nil, err
 	}
-	sum := sha256.Sum256([]byte(creds.URL + "\x00" + creds.Username + "\x00" + creds.Password))
 	c := &Client{
-		base:     base,
-		creds:    creds,
-		http:     &http.Client{Timeout: DefaultTimeout},
-		tokens:   defaultTokenCache,
-		tokenKey: hex.EncodeToString(sum[:]),
+		base:   base,
+		creds:  creds,
+		http:   &http.Client{Timeout: DefaultTimeout},
+		tokens: defaultTokenCache,
 	}
 	for _, o := range opts {
 		o(c)
@@ -278,12 +273,12 @@ func (c *Client) login(ctx context.Context) (string, error) {
 	if !r.User.IsAdmin {
 		return "", errors.New("cannot log in to Umami: the provider login is not an Umami admin; the provider needs an admin login")
 	}
-	c.tokens.set(c.tokenKey, r.Token)
+	c.tokens.set(c.creds, r.Token)
 	return r.Token, nil
 }
 
 func (c *Client) token(ctx context.Context) (string, error) {
-	if t := c.tokens.get(c.tokenKey); t != "" {
+	if t := c.tokens.get(c.creds); t != "" {
 		return t, nil
 	}
 	return c.login(ctx)
@@ -347,7 +342,7 @@ func (c *Client) do(ctx context.Context, method, target string, in any) ([]byte,
 		return nil, err
 	}
 	if status == http.StatusUnauthorized {
-		c.tokens.drop(c.tokenKey, token)
+		c.tokens.drop(c.creds, token)
 		if token, err = c.login(ctx); err != nil {
 			return nil, err
 		}
