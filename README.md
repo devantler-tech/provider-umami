@@ -38,6 +38,8 @@ Deleting these resources also deletes the analytics data; [Deleting](#deleting) 
 
 ## Install
 
+Browse published package versions on the [Upbound Marketplace](https://marketplace.upbound.io/providers/devantler-tech/provider-umami).
+
 You need a Kubernetes cluster with Crossplane v2 installed. Apply
 [`examples/install.yaml`](examples/install.yaml), which names a recent
 [release](https://github.com/devantler-tech/provider-umami/releases):
