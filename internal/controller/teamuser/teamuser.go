@@ -113,6 +113,7 @@ func (e *external) Observe(ctx context.Context, cr *v1alpha1.TeamUser) (managed.
 
 	m, err := e.client.GetTeamUser(ctx, teamID, userID)
 	if umami.IsNotFound(err) {
+		cr.SetConditions(xpv2.Unavailable().WithMessage("Umami team membership not found"))
 		return managed.ExternalObservation{}, nil
 	}
 	if err != nil {

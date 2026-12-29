@@ -284,3 +284,21 @@ func checkSavedExternalName(t *testing.T, kube client.Client, cr *v1alpha1.TeamU
 		t.Errorf("saved external name = %q, want %q", got, want)
 	}
 }
+
+func TestObserveOnlyMembershipDisappears(t *testing.T) {
+	s, e := newExternal(t)
+	cr := teamUser(externalName)
+	cr.SetManagementPolicies(xpv2.ManagementPolicies{xpv2.ManagementActionObserve})
+	seed(s, cr.Spec.ForProvider.Role)
+	if _, err := e.Observe(t.Context(), cr); err != nil {
+		t.Fatal(err)
+	}
+	delete(s.Members, externalName)
+	obs, err := e.Observe(t.Context(), cr)
+	if err != nil || obs.ResourceExists {
+		t.Fatalf("missing membership: Observe returned %+v, %v", obs, err)
+	}
+	if ready := cr.GetCondition(xpv2.TypeReady); ready.Status != xpv2.Unavailable().Status || ready.Message == "" {
+		t.Errorf("missing membership: Ready = %+v", ready)
+	}
+}

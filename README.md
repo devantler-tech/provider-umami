@@ -122,6 +122,9 @@ each other by reference (`teamIdRef`, `userIdRef`), so no Umami id has to be pas
 
 Things to know:
 
+- **Readiness.** If Umami reports that an object or membership is missing, its resource shows
+  `Ready=False` with a reason, even under `managementPolicies: [Observe]`. It returns to
+  `Ready=True` when the provider finds it again.
 - **Adopting what already exists.** Set the `crossplane.io/external-name` annotation to the object's
   Umami id before the first reconcile, and the provider adopts the object instead of creating a
   duplicate. For a `Website` this is the id in its tracking snippet; if no website has that id yet, the
