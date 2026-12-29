@@ -13,6 +13,7 @@ import (
 
 	"github.com/crossplane/crossplane-runtime/v2/pkg/meta"
 	"github.com/crossplane/crossplane-runtime/v2/pkg/reconciler/managed"
+	xpv2 "github.com/crossplane/crossplane/apis/v2/core/v2"
 	"github.com/google/go-cmp/cmp"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
@@ -156,5 +157,27 @@ func TestDelete(t *testing.T) {
 	}
 	if got := len(s.RequestsMatching(http.MethodDelete, "/api/teams/"+teamID)); got != 1 {
 		t.Errorf("delete requests = %d, want 1", got)
+	}
+}
+
+func TestObserveOnlyTeamDisappears(t *testing.T) {
+	s, e := newExternal(t)
+	cr := team(teamID, teamName)
+	cr.SetManagementPolicies(xpv2.ManagementPolicies{xpv2.ManagementActionObserve})
+	for _, present := range []bool{true, false, true} {
+		if present {
+			s.Teams[teamID] = &umamitest.Team{ID: teamID, Name: teamName}
+		} else {
+			delete(s.Teams, teamID)
+		}
+		obs, err := e.Observe(t.Context(), cr)
+		if err != nil || obs.ResourceExists != present {
+			t.Fatalf("present=%t: Observe returned %+v, %v", present, obs, err)
+		}
+		ready := cr.GetCondition(xpv2.TypeReady)
+		if present && ready.Status != xpv2.Available().Status ||
+			!present && (ready.Status != xpv2.Unavailable().Status || ready.Message == "") {
+			t.Errorf("present=%t: Ready = %+v", present, ready)
+		}
 	}
 }

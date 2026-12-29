@@ -134,6 +134,7 @@ func Get[R any](ctx context.Context, mg resource.Managed, kind string, get func(
 	}
 	r, err = get(ctx, id)
 	if umami.IsNotFound(err) {
+		mg.SetConditions(xpv2.Unavailable().WithMessage("Umami " + kind + " not found"))
 		return zero, false, nil
 	}
 	if err != nil {
