@@ -96,8 +96,8 @@ from the verified signature.
     if length == 1 and (.[0] | type == "string" and test("^sha256:[0-9a-f]{64}$"))
     then .[0] else error("Expected one verified SHA-256 digest") end
   ' umami-signatures.json)
-  VERIFIED_PACKAGE="${package%:*}@$digest" \
-    yq -e '.spec.package = strenv(VERIFIED_PACKAGE)' umami-install.yaml > umami-install-verified.yaml
+  verified_package="${package%:*}@$digest"
+  yq -e ".spec.package = \"$verified_package\"" umami-install.yaml > umami-install-verified.yaml
   kubectl apply -f umami-install-verified.yaml
 )
 ```
