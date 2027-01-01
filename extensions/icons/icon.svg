@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-labelledby="title">
+  <title id="title">Browser window with analytics bars</title>
+  <rect x="1" y="1" width="62" height="62" rx="14" fill="#25345c"/>
+  <rect x="10" y="13" width="44" height="38" rx="5" fill="#e9f4fa"/>
+  <path d="M10 23h44" fill="none" stroke="#25345c" stroke-width="2.5"/>
+  <circle cx="16" cy="18" r="1.5" fill="#25345c"/>
+  <circle cx="21" cy="18" r="1.5" fill="#25345c"/>
+  <path d="M22 40v-5m10 5V31m10 9V27" fill="none" stroke="#14766e" stroke-width="5" stroke-linecap="round"/>
+  <path d="M17 44h30" fill="none" stroke="#25345c" stroke-width="2" stroke-linecap="round"/>
+</svg>
