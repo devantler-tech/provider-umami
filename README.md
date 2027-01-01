@@ -51,7 +51,8 @@ kubectl get providers.pkg.crossplane.io provider-umami
 
 The provider is ready when the second command shows `INSTALLED` and `HEALTHY` as `True`. Installing
 it only adds resource types to the cluster; nothing reaches Umami until you configure credentials and
-create a resource.
+create a resource. To verify the package before installing, use the
+[signed-package steps below](#verify-the-package-before-installing).
 
 Crossplane turns on a provider's resource types only when a `ManagedResourceActivationPolicy`
 activates them. The default policy that Crossplane installs activates every type. If your Crossplane
@@ -66,6 +67,39 @@ metadata:
 spec:
   activate:
     - "*.umami.m.crossplane.io"
+```
+
+### Verify the package before installing
+
+Use [Cosign](https://docs.sigstore.dev/cosign/system_config/installation/) 3, `jq`, and `yq` 4 to
+verify the package against the tagged GitHub Actions workflow. The last step installs the digest
+from the verified signature.
+
+```sh
+(
+  set -eu
+  curl -fsSLo umami-install.yaml \
+    https://raw.githubusercontent.com/devantler-tech/provider-umami/main/examples/install.yaml
+  package=$(yq -er '.spec.package' umami-install.yaml)
+  if ! printf '%s\n' "$package" | grep -Eq '^ghcr[.]io/devantler-tech/provider-umami:v[0-9]+[.][0-9]+[.][0-9]+$'; then
+    printf '%s\n' 'Expected a released Umami provider package.' >&2
+    exit 1
+  fi
+  version=${package##*:}
+  publisher=https://github.com/devantler-tech/provider-umami/.github/workflows/publish-provider-package.yml
+  cosign verify --output json \
+    --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+    --certificate-identity "$publisher@refs/tags/$version" \
+    "$package" > umami-signatures.json
+  digest=$(jq -er '
+    [.[].critical.image["docker-manifest-digest"]] | unique |
+    if length == 1 and (.[0] | type == "string" and test("^sha256:[0-9a-f]{64}$"))
+    then .[0] else error("Expected one verified SHA-256 digest") end
+  ' umami-signatures.json)
+  verified_package="${package%:*}@$digest"
+  yq -e ".spec.package = \"$verified_package\"" umami-install.yaml > umami-install-verified.yaml
+  kubectl apply -f umami-install-verified.yaml
+)
 ```
 
 ## Configure
